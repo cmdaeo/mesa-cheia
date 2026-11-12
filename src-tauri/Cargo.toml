@@ -1,0 +1,38 @@
+[package]
+name = "mesa-cheia"
+version = "0.1.0"
+description = "Gestor de torneios presenciais"
+authors = ["you"]
+edition = "2024"
+
+[lib]
+name = "mesa_cheia_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-opener = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+rusqlite = { version = "0.32", features = ["bundled", "backup"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "signal"] }
+
+# Servidor remoto
+axum = { version = "0.7", features = ["ws"] }
+tower-http = { version = "0.6", features = ["cors"] }
+rust-embed = "8"
+uuid = { version = "1", features = ["v4"] }
+argon2 = "0.5"
+local-ip-address = "0.6"
+mime_guess = "2"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true

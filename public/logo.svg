@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="100%" height="100%">
+  <defs>
+    <!-- Drop shadow for inner elements -->
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="4" stdDeviation="4" flood-color="#3A0E18" flood-opacity="0.5" />
+    </filter>
+  </defs>
+
+  <!-- Base background squircle -->
+  <rect x="16" y="16" width="480" height="480" rx="120" fill="#6A2435" stroke="#4A1723" stroke-width="16" />
+  
+  <!-- Inner subtle border -->
+  <rect x="36" y="36" width="440" height="440" rx="100" fill="none" stroke="#7B2B41" stroke-width="4" />
+
+  <!-- Faint background concentric circles -->
+  <circle cx="256" cy="256" r="180" fill="none" stroke="#7B2B41" stroke-width="3" opacity="0.6" />
+  <circle cx="256" cy="256" r="100" fill="none" stroke="#7B2B41" stroke-width="3" opacity="0.6" />
+
+  <!-- Rotate the entire inner system by 22.5 degrees CW to match the original's jaunty look -->
+  <g transform="rotate(22.5, 256, 256)">
+    <!-- The "Table" (broken white circle) -->
+    <!-- 
+         Circumference = 816.81
+         4 perfectly equal segments (Dash = 144.2, Gap = 60)
+         Dashoffset perfectly centers the gaps at 45°, 135°, 225°, 315°
+    -->
+    <circle cx="256" cy="256" r="130" fill="none" stroke="#FDEFD2" stroke-width="26" stroke-dasharray="144.2035 60" stroke-dashoffset="72.1017" filter="url(#shadow)" />
+
+    <!-- The People (Orange Dots) -->
+    <!-- Mathematically positioned at exactly 45° angles to sit perfectly in the gaps -->
+    <g fill="#F4A949" filter="url(#shadow)">
+      <circle cx="153.5" cy="153.5" r="15" /> <!-- Top Left -->
+      <circle cx="358.5" cy="153.5" r="15" /> <!-- Top Right -->
+      <circle cx="153.5" cy="358.5" r="15" /> <!-- Bottom Left -->
+      <circle cx="358.5" cy="358.5" r="15" /> <!-- Bottom Right -->
+    </g>
+
+    <!-- Perfectly Symmetrical Center Star (with matching tilt) -->
+    <path d="M 256 192 
+             L 276 236 
+             L 320 256 
+             L 276 276 
+             L 256 320 
+             L 236 276 
+             L 192 256 
+             L 236 236 Z" fill="#F4A949" filter="url(#shadow)" />
+  </g>
+</svg>

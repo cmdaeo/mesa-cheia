@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" class="w-[150vmax] h-[150vmax] md:w-[100vmax] md:h-[100vmax] text-stone-900/5 dark:text-stone-100/5" aria-hidden="true">
+  <g transform="rotate(22.5, 256, 256)">
+    
+    <circle cx="256" cy="256" r="180" fill="none" stroke="currentColor" stroke-width="3" opacity="0.3" />
+    <circle cx="256" cy="256" r="100" fill="none" stroke="currentColor" stroke-width="3" opacity="0.3" />
+
+    <circle cx="256" cy="256" r="130" fill="none" stroke="currentColor" stroke-width="26" stroke-dasharray="144.2035 60" stroke-dashoffset="72.1017" />
+
+    <!-- Changed to outlined (fill="none" and added stroke/stroke-width) -->
+    <g fill="none" stroke="currentColor" stroke-width="3">
+      <circle cx="153.5" cy="153.5" r="15" />
+      <circle cx="358.5" cy="153.5" r="15" />
+      <circle cx="153.5" cy="358.5" r="15" />
+      <circle cx="358.5" cy="358.5" r="15" />
+    </g>
+
+    <!-- Changed to outlined (fill="none" and added stroke/stroke-width) -->
+    <path d="M 256 192 
+         L 276 236 
+         L 320 256 
+         L 276 276 
+         L 256 320 
+         L 236 276 
+         L 192 256 
+         L 236 236 Z" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" />
+  </g>
+</svg>

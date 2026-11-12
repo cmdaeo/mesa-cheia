@@ -1,0 +1,138 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+:root {
+  color-scheme: light;
+  --bg-canvas: #f5f3ef;
+  --bg-surface: #ffffff;
+  --bg-subtle: #ece8e1;
+  --bg-hover: #e5e0d6;
+  --border-subtle: #dcd7cc;
+  --border-strong: #bfb8a8;
+  --text-primary: #161514;
+  --text-secondary: #57534e;
+  --text-muted: #87827a;
+
+  --brand-wine: #6a2435;
+  --brand-amber: #d9822b;
+  --felt-green: #1b6e44;
+  --felt-green-hover: #155836;
+}
+
+html.dark {
+  color-scheme: dark;
+  --bg-canvas: #121110;
+  --bg-surface: #1a1816;
+  --bg-subtle: #22201d;
+  --bg-hover: #2b2824;
+  --border-subtle: #2e2b27;
+  --border-strong: #423e38;
+  --text-primary: #f3f0ea;
+  --text-secondary: #a8a29e;
+  --text-muted: #706b65;
+
+  --brand-wine: #9e3a52;
+  --brand-amber: #f4a949;
+  --felt-green: #248f59;
+  --felt-green-hover: #1e784a;
+}
+
+html,
+body {
+  margin: 0;
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+html {
+  background-color: var(--bg-canvas);
+}
+
+/* Utilitários de superfície e borda */
+.surface-card {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+}
+
+.surface-subtle {
+  background-color: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+}
+
+/* Cartão de Partida (Boletim de Jogo) */
+.bracket-card {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  width: 268px;
+  transition: border-color 150ms ease;
+}
+
+.bracket-card:hover {
+  border-color: var(--border-strong);
+}
+
+.team-slot {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px;
+  min-height: 44px;
+}
+
+.team-slot.is-winner {
+  background-color: rgba(27, 110, 68, 0.07);
+}
+
+html.dark .team-slot.is-winner {
+  background-color: rgba(36, 143, 89, 0.14);
+}
+
+.team-slot.is-winner.bar-left::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background-color: var(--felt-green);
+}
+
+/* Animação discreta para notificações */
+@keyframes toast-in {
+  from {
+    transform: translateY(6px);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+.animate-toast {
+  animation: toast-in 150ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Scrollbar limpa */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 3px;
+}
