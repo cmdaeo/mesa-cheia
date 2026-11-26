@@ -3,7 +3,7 @@ use std::path::Path;
 use std::time::Duration;
 use tokio::time::interval;
 
-/// Corre a cada 5 minutos, faz backup atómico e mantém os últimos 50.
+/// Corre a cada 5 minutos, faz backup atómico e mantém os últimos 20.
 pub async fn run(db_path: std::path::PathBuf, backup_dir: std::path::PathBuf) {
     let mut ticker = interval(Duration::from_secs(300));
     ticker.tick().await;
@@ -12,7 +12,7 @@ pub async fn run(db_path: std::path::PathBuf, backup_dir: std::path::PathBuf) {
         if let Err(e) = do_backup(&db_path, &backup_dir) {
             eprintln!("[backup] falhou: {}", e);
         }
-        let _ = prune(&backup_dir, 50);
+        let _ = prune(&backup_dir, 20);
     }
 }
 

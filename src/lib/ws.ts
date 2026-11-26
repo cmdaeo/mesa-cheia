@@ -1,42 +1,74 @@
+export type SocketStatus = "connecting" | "open" | "closed";
 type Listener = (msg: unknown) => void;
 
 export class SyncSocket {
   private ws: WebSocket | null = null;
-  private url: string;
-  private listener: Listener;
   private retryMs = 1000;
   private closed = false;
+  private pingTimer: number | null = null;
 
-  constructor(url: string, listener: Listener) {
-    this.url = url;
-    this.listener = listener;
-  }
+  constructor(
+    private url: string,
+    private listener: Listener,
+    private onStatus?: (s: SocketStatus) => void
+  ) {}
 
   connect() {
     this.closed = false;
-    this.ws = new WebSocket(this.url);
+    this.onStatus?.("connecting");
+    let ws: WebSocket;
+    try {
+      ws = new WebSocket(this.url);
+    } catch {
+      this.scheduleRetry();
+      return;
+    }
+    this.ws = ws;
 
-    this.ws.onmessage = (ev) => {
+    ws.onopen = () => {
+      this.retryMs = 1000;
+      this.onStatus?.("open");
+      this.pingTimer = window.setInterval(() => {
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: "ping" }));
+        }
+      }, 5000);
+    };
+
+    ws.onmessage = (ev) => {
       try {
         this.listener(JSON.parse(ev.data));
       } catch {
-        /* ignore */
+        /* mensagem não-JSON: ignorada */
       }
     };
 
-    this.ws.onclose = () => {
-      if (this.closed) return;
-      setTimeout(() => this.connect(), this.retryMs);
-      this.retryMs = Math.min(this.retryMs * 2, 15000);
+    ws.onerror = () => {
+      /* onclose trata do retry */
     };
 
-    this.ws.onopen = () => {
-      this.retryMs = 1000;
+    ws.onclose = () => {
+      if (this.pingTimer !== null) {
+        clearInterval(this.pingTimer);
+        this.pingTimer = null;
+      }
+      if (this.closed) return;
+      this.onStatus?.("closed");
+      this.scheduleRetry();
     };
+  }
+
+  private scheduleRetry() {
+    window.setTimeout(() => {
+      if (!this.closed) this.connect();
+    }, this.retryMs);
+    this.retryMs = Math.min(this.retryMs * 2, 15000);
   }
 
   close() {
     this.closed = true;
+    if (this.pingTimer !== null) clearInterval(this.pingTimer);
+    this.pingTimer = null;
     this.ws?.close();
     this.ws = null;
   }

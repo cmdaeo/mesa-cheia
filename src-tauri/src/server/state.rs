@@ -77,4 +77,8 @@ impl ServerState {
     pub fn signal_shutdown(&self) {
         let _ = self.shutdown.send(());
     }
+
+    pub fn subscribe_events(&self) -> tokio::sync::broadcast::Receiver<ServerEvent> {
+        self.events.subscribe()  // `events` é o broadcaster que `broadcast_refresh` usa
+    }
 }

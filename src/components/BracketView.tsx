@@ -1,418 +1,200 @@
-import { useRef, useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ChevronLeft, ChevronRight, Undo2, Play, Table2 } from "lucide-react";
 import type { Match, TeamWithPlayers } from "../lib/types";
-import { Undo2, ChevronLeft, ChevronRight, X } from "lucide-react";
-import ScoreEditor from "./ScoreEditor";
+import { groupByRound, isBracket, isBye, isReady, outcome, roundName, roundsOf, statusHue, STATUS_LABEL, teamShort } from "../lib/domain";
+
+const CARD_W = 264, CARD_H = 132, GAP = 16, COL = 60;
 
 interface Props {
   matches: Match[];
   teams: TeamWithPlayers[];
+  mode: string;
   isAdmin: boolean;
-  targetWins?: number;
-  onResult: (matchId: number, scoreA: number, scoreB: number) => void;
-  onRevert: (matchId: number) => void;
-  onAssign: (matchId: number, tableNo: number) => void;
-  onUnassign: (matchId: number) => void;
-  onStart: (matchId: number) => void;
+  onAssign: (id: number, table: number) => void;
+  onUnassign: (id: number) => void;
+  onStart: (id: number) => void;
+  onRevert: (id: number) => void;
+  onScore: (m: Match) => void;
 }
 
-export default function BracketView({
-  matches,
-  teams,
-  isAdmin,
-  targetWins = 10,
-  onResult,
-  onRevert,
-  onAssign,
-  onUnassign,
-  onStart,
-}: Props) {
-  const [scoringMatchId, setScoringMatchId] = useState<number | null>(null);
-  const scrollRef = useRef<HTMLDivElement>(null);
+export default function BracketView({ matches, teams, mode, isAdmin, onAssign, onUnassign, onStart, onRevert, onScore }: Props) {
+  const scroller = useRef<HTMLDivElement>(null);
+  const bracket = isBracket(mode);
+  const byRound = useMemo(() => groupByRound(matches), [matches]);
+  const rounds = useMemo(() => roundsOf(matches), [matches]);
+  const live = useMemo(() => rounds.find((r) => byRound[r].some((m) => m.status !== "finished")) ?? rounds[rounds.length - 1] ?? 0, [rounds, byRound]);
+  const [focus, setFocus] = useState(live);
+  useEffect(() => setFocus(live), [live]);
 
-  const byRound = matches.reduce<Record<number, Match[]>>((acc, m) => {
-    (acc[m.round] ??= []).push(m);
-    return acc;
-  }, {});
-  const rounds = Object.keys(byRound)
-    .map(Number)
-    .sort((a, b) => a - b);
+  const byId = useMemo(() => new Map(teams.map((t) => [t.team.id, t])), [teams]);
 
-  const currentRound = rounds.length ? rounds[rounds.length - 1] : 0;
+  const layout = useMemo(() => {
+    if (!bracket || !rounds.length) return null;
+    const pos = new Map<number, { x: number; y: number }>();
+    rounds.forEach((r, ri) => {
+      const slot = (CARD_H + GAP) * Math.pow(2, ri);
+      byRound[r].forEach((m, i) => pos.set(m.id, { x: ri * (CARD_W + COL), y: i * slot + (slot - CARD_H) / 2 }));
+    });
+    const height = (byRound[rounds[0]]?.length ?? 1) * (CARD_H + GAP);
+    const width = rounds.length * (CARD_W + COL) - COL;
+    const links: Array<{ id: string; d: string; live: boolean }> = [];
+    rounds.forEach((r, ri) => {
+      if (ri === rounds.length - 1) return;
+      byRound[r].forEach((m, i) => {
+        const parent = byRound[rounds[ri + 1]][Math.floor(i / 2)];
+        const from = pos.get(m.id), to = parent && pos.get(parent.id);
+        if (!from || !to) return;
+        const x1 = from.x + CARD_W, y1 = from.y + CARD_H / 2, x2 = to.x, y2 = to.y + CARD_H / 2, mid = (x1 + x2) / 2;
+        links.push({ id: `${m.id}-${parent.id}`, d: `M ${x1} ${y1} H ${mid} V ${y2} H ${x2}`, live: outcome(m) !== null });
+      });
+    });
+    return { pos, height, width, links };
+  }, [bracket, rounds, byRound]);
 
   useEffect(() => {
-    if (!scrollRef.current || rounds.length === 0) return;
-    const currentCol = scrollRef.current.querySelector(
-      `[data-round="${currentRound}"]`
-    );
-    if (currentCol) {
-      currentCol.scrollIntoView({
-        behavior: "smooth",
-        inline: "start",
-        block: "nearest",
-      });
-    }
-  }, [currentRound, rounds.length]);
+    scroller.current?.querySelector(`[data-round="${focus}"]`)?.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
+  }, [focus]);
 
-  function scrollToRound(dir: -1 | 1) {
-    if (!scrollRef.current) return;
-    const idx = rounds.indexOf(currentRound);
-    const target = rounds[idx + dir];
-    if (target === undefined) return;
-    const col = scrollRef.current.querySelector(`[data-round="${target}"]`);
-    if (col) {
-      col.scrollIntoView({
-        behavior: "smooth",
-        inline: "start",
-        block: "nearest",
-      });
-    }
+  if (!rounds.length) {
+    return <div className="surface-card rounded-xl p-12 text-center text-sm text-[var(--text-muted)]">Ainda não há jogos gerados.</div>;
   }
 
-  if (rounds.length === 0) {
-    return (
-      <div className="surface-card rounded-lg p-10 text-center text-sm text-[var(--text-muted)]">
-        Sem partidas geradas.
-      </div>
-    );
-  }
-
-  const teamOf = (id: number | null) =>
-    id ? teams.find((t) => t.team.id === id) ?? null : null;
-  const teamWinsOf = (id: number | null) => teamOf(id)?.team.wins ?? 0;
-  const nameOf = (id: number | null) => {
-    const t = teamOf(id);
-    if (!t) return "Isento (Bye)";
-    return t.player_b_name
-      ? `${t.player_a_name} & ${t.player_b_name}`
-      : t.player_a_name;
-  };
-
-  const scoringMatch =
-    scoringMatchId !== null
-      ? matches.find((m) => m.id === scoringMatchId) ?? null
-      : null;
+  const step = (d: -1 | 1) => { const n = rounds[rounds.indexOf(focus) + d]; if (n !== undefined) setFocus(n); };
 
   return (
-    <>
-      <div className="flex items-center justify-between gap-2 mb-3">
-        <div className="flex items-center gap-1.5">
-          <button
-            onClick={() => scrollToRound(-1)}
-            disabled={rounds.length <= 1}
-            className="w-7 h-7 rounded border border-[var(--border-subtle)] hover:bg-[var(--bg-subtle)] disabled:opacity-30 flex items-center justify-center"
-            title="Ronda anterior"
-          >
-            <ChevronLeft size={14} />
+    <div className="space-y-3">
+      <div className="flex items-center gap-2 flex-wrap">
+        <div className="flex items-center gap-1">
+          <button onClick={() => step(-1)} disabled={rounds.indexOf(focus) <= 0}
+            className="w-8 h-8 rounded-md surface-subtle hover:bg-[var(--bg-hover)] disabled:opacity-30 grid place-items-center" aria-label="Ronda anterior">
+            <ChevronLeft size={15} />
           </button>
-          <button
-            onClick={() => scrollToRound(1)}
-            disabled={rounds.length <= 1}
-            className="w-7 h-7 rounded border border-[var(--border-subtle)] hover:bg-[var(--bg-subtle)] disabled:opacity-30 flex items-center justify-center"
-            title="Ronda seguinte"
-          >
-            <ChevronRight size={14} />
+          <button onClick={() => step(1)} disabled={rounds.indexOf(focus) >= rounds.length - 1}
+            className="w-8 h-8 rounded-md surface-subtle hover:bg-[var(--bg-hover)] disabled:opacity-30 grid place-items-center" aria-label="Ronda seguinte">
+            <ChevronRight size={15} />
           </button>
-          <span className="text-xs font-mono text-[var(--text-secondary)] ml-1">
-            Ronda {currentRound} de {rounds.length}
-          </span>
+        </div>
+        <div className="flex gap-1 flex-wrap">
+          {rounds.map((r) => (
+            <button key={r} onClick={() => setFocus(r)}
+              className="h-8 px-2.5 rounded-md text-[11px] font-mono font-bold border transition"
+              style={{
+                background: r === focus ? "var(--text-primary)" : "var(--bg-subtle)",
+                color: r === focus ? "var(--bg-surface)" : "var(--text-secondary)",
+                borderColor: r === focus ? "var(--text-primary)" : "var(--border-subtle)",
+              }}>{bracket ? roundName(r, rounds.length) : `R${String(r).padStart(2, "0")}`}</button>
+          ))}
         </div>
       </div>
 
-      <div
-        ref={scrollRef}
-        className="overflow-x-auto pb-4 snap-x snap-mandatory scroll-smooth"
-      >
-        <div className="flex gap-4 items-start min-w-min">
-          {rounds.map((r) => {
-            const isCurrent = r === currentRound;
-            return (
-              <div
-                key={r}
-                data-round={r}
-                className={`flex flex-col gap-2.5 min-w-[268px] shrink-0 snap-start ${
-                  isCurrent ? "order-first" : ""
-                }`}
-              >
-                <div
-                  className={`flex items-center justify-between px-3 py-1.5 rounded-md border text-xs font-mono uppercase tracking-wider ${
-                    isCurrent
-                      ? "bg-[var(--text-primary)] text-[var(--bg-surface)] border-[var(--text-primary)] font-bold"
-                      : "surface-subtle text-[var(--text-secondary)]"
-                  }`}
-                >
-                  <span>Ronda {String(r).padStart(2, "0")}</span>
-                  {isCurrent && (
-                    <span className="text-[10px] opacity-80">Em curso</span>
-                  )}
-                </div>
-
-                <div className="flex flex-col gap-2.5">
-                  {byRound[r].map((m) => (
-                    <MatchCard
-                      key={m.id}
-                      match={m}
-                      isAdmin={isAdmin}
-                      targetWins={targetWins}
-                      nameOf={nameOf}
-                      teamWinsOf={teamWinsOf}
-                      onOpenScoring={(id) => setScoringMatchId(id)}
-                      onRevert={onRevert}
-                      onAssign={onAssign}
-                      onUnassign={onUnassign}
-                      onStart={onStart}
-                    />
-                  ))}
-                </div>
+      <div ref={scroller} className="overflow-x-auto pb-3 pt-5">
+        {bracket && layout ? (
+          <div className="relative" style={{ width: layout.width, height: layout.height, minWidth: layout.width }}>
+            <svg className="absolute inset-0 pointer-events-none" width={layout.width} height={layout.height} aria-hidden="true">
+              {layout.links.map((l) => (
+                <path key={l.id} d={l.d} fill="none" strokeWidth={l.live ? 2 : 1.4}
+                  stroke={l.live ? "var(--felt)" : "var(--border-strong)"} strokeDasharray={l.live ? undefined : "4 4"} opacity={l.live ? 0.85 : 0.5} />
+              ))}
+            </svg>
+            {rounds.map((r, ri) => (
+              <div key={r} data-round={r} className="absolute top-0 font-mono text-[10px] uppercase tracking-widest font-bold"
+                style={{ left: ri * (CARD_W + COL), width: CARD_W, color: r === focus ? "var(--wine)" : "var(--text-muted)", transform: "translateY(-18px)" }}>
+                {roundName(r, rounds.length)}
               </div>
-            );
-          })}
-        </div>
-      </div>
-
-      {scoringMatch && (
-        <div
-          className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50"
-          onClick={() => setScoringMatchId(null)}
-        >
-          <div
-            className="surface-card rounded-lg p-5 max-w-md w-full shadow-xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between mb-3 pb-2 border-b border-[var(--border-subtle)]">
-              <div>
-                <div className="text-[10px] font-mono uppercase tracking-wider text-[var(--text-muted)]">
-                  Mesa {scoringMatch.table_no} · Ronda {scoringMatch.round}
+            ))}
+            {rounds.flatMap((r) => byRound[r].map((m) => {
+              const p = layout.pos.get(m.id)!;
+              return (
+                <div key={m.id} className="absolute" style={{ left: p.x, top: p.y, width: CARD_W }}>
+                  <Card m={m} byId={byId} isAdmin={isAdmin} onAssign={onAssign} onUnassign={onUnassign} onStart={onStart} onRevert={onRevert} onScore={onScore} />
                 </div>
-                <h2 className="text-base font-bold">Registar Resultado</h2>
-              </div>
-              <button
-                onClick={() => setScoringMatchId(null)}
-                className="w-7 h-7 rounded hover:bg-[var(--bg-subtle)] flex items-center justify-center text-[var(--text-muted)]"
-              >
-                <X size={16} />
-              </button>
-            </div>
-
-            <ScoreEditor
-              teamAName={nameOf(scoringMatch.team_a_id)}
-              teamBName={nameOf(scoringMatch.team_b_id)}
-              nearFinalA={teamWinsOf(scoringMatch.team_a_id) >= targetWins - 1}
-              nearFinalB={
-                scoringMatch.team_b_id !== null &&
-                teamWinsOf(scoringMatch.team_b_id) >= targetWins - 1
-              }
-              onSubmit={(a, b) => {
-                onResult(scoringMatch.id, a, b);
-                setScoringMatchId(null);
-              }}
-            />
+              );
+            }))}
           </div>
-        </div>
-      )}
-    </>
+        ) : (
+          <div className="flex gap-4 items-start min-w-min">
+            {rounds.map((r) => (
+              <div key={r} data-round={r} className="flex flex-col gap-2.5 shrink-0" style={{ width: CARD_W }}>
+                <div className="px-3 py-1.5 rounded-md text-[10px] font-mono uppercase tracking-widest font-bold"
+                  style={{ background: r === focus ? "var(--text-primary)" : "var(--bg-subtle)", color: r === focus ? "var(--bg-surface)" : "var(--text-secondary)" }}>
+                  Jornada {String(r).padStart(2, "0")}
+                </div>
+                {byRound[r].map((m) => (
+                  <Card key={m.id} m={m} byId={byId} isAdmin={isAdmin} onAssign={onAssign} onUnassign={onUnassign} onStart={onStart} onRevert={onRevert} onScore={onScore} />
+                ))}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
   );
 }
 
-function MatchCard({
-  match,
-  isAdmin,
-  targetWins,
-  nameOf,
-  teamWinsOf,
-  onOpenScoring,
-  onRevert,
-  onAssign,
-  onUnassign,
-  onStart,
-}: {
-  match: Match;
-  isAdmin: boolean;
-  targetWins: number;
-  nameOf: (id: number | null) => string;
-  teamWinsOf: (id: number | null) => number;
-  onOpenScoring: (matchId: number) => void;
-  onRevert: (matchId: number) => void;
-  onAssign: (matchId: number, tableNo: number) => void;
-  onUnassign: (matchId: number) => void;
-  onStart: (matchId: number) => void;
+function Card({ m, byId, isAdmin, onAssign, onUnassign, onStart, onRevert, onScore }: {
+  m: Match; byId: Map<number, TeamWithPlayers>; isAdmin: boolean;
+  onAssign: (id: number, t: number) => void; onUnassign: (id: number) => void;
+  onStart: (id: number) => void; onRevert: (id: number) => void; onScore: (m: Match) => void;
 }) {
-  const [tableInput, setTableInput] = useState("");
-  const status = match.status;
-
-  const canAssign = isAdmin && status === "draft";
-  const canStart = isAdmin && status === "pending";
-  const canRegister = isAdmin && status === "playing" && !!match.team_b_id;
-  const canRevert = isAdmin && status === "finished" && match.result_type !== "bye";
-
-  const nearFinalA =
-    status !== "finished" && teamWinsOf(match.team_a_id) >= targetWins - 1;
-  const nearFinalB =
-    status !== "finished" &&
-    match.team_b_id !== null &&
-    teamWinsOf(match.team_b_id) >= targetWins - 1;
-
-  const finished = status === "finished";
-  const aWon =
-    finished &&
-    match.score_a !== null &&
-    (match.score_b === null || match.score_a > match.score_b);
-  const bWon =
-    finished &&
-    match.score_b !== null &&
-    (match.score_a === null || match.score_b > match.score_a);
-
-  const statusBadge =
-    status === "draft"
-      ? { label: "Sem Mesa", cls: "text-[var(--text-muted)]" }
-      : status === "pending"
-      ? { label: "Pronta", cls: "text-amber-600 dark:text-amber-400" }
-      : status === "playing"
-      ? { label: "Em Jogo", cls: "text-[#1b6e44] dark:text-[#4ade80] font-bold" }
-      : { label: "Concluída", cls: "text-[var(--text-muted)]" };
+  const [table, setTable] = useState("");
+  const ready = isReady(m), bye = isBye(m), w = outcome(m);
+  const canAssign = isAdmin && m.status === "draft" && ready;
+  const canStart = isAdmin && m.status === "pending";
+  const canScore = isAdmin && m.status === "playing" && ready;
+  const canRevert = isAdmin && m.status === "finished" && !bye;
 
   return (
-    <div className="bracket-card overflow-hidden">
-      <div className="flex justify-between items-center gap-2 px-3 py-1.5 border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 text-[10px] font-mono uppercase tracking-wider">
-        <span className="font-bold text-[var(--text-primary)]">
-          {match.table_no > 0
-            ? `MESA ${String(match.table_no).padStart(2, "0")}`
-            : "AGUARDA MESA"}
+    <div className={`bracket-card ${m.status === "playing" ? "is-live" : ""} ${!ready ? "is-void" : ""}`}>
+      <div className="flex justify-between items-center gap-2 px-2.5 py-1.5 border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[9px] font-mono uppercase tracking-widest">
+        <span className="font-bold flex items-center gap-1">
+          <Table2 size={10} />{m.table_no > 0 ? `Mesa ${String(m.table_no).padStart(2, "0")}` : "Sem mesa"}
         </span>
-        <div className="flex items-center gap-2">
-          <span className={statusBadge.cls}>{statusBadge.label}</span>
+        <div className="flex items-center gap-1.5">
+          <span style={{ color: statusHue(m.status) }} className="font-bold">{bye ? "Isento" : STATUS_LABEL[m.status] ?? m.status}</span>
           {canRevert && (
-            <button
-              onClick={() => onRevert(match.id)}
-              className="text-[var(--text-muted)] hover:text-red-600 transition"
-              title="Reverter resultado"
-            >
+            <button onClick={() => onRevert(m.id)} className="text-[var(--text-muted)] hover:text-[var(--clay)] transition" title="Reverter resultado">
               <Undo2 size={12} />
             </button>
           )}
         </div>
       </div>
-
-      <TeamRow
-        name={nameOf(match.team_a_id)}
-        score={match.score_a}
-        isWinner={aWon}
-        isLoser={bWon}
-        nearFinal={nearFinalA}
-      />
+      <Slot name={m.team_a_id > 0 ? teamShort(byId.get(m.team_a_id), m.team_a_id) : "A definir"} score={m.score_a} win={w === "a"} lose={w === "b"} blank={m.team_a_id <= 0} />
       <div className="border-t border-[var(--border-subtle)]" />
-      <TeamRow
-        name={nameOf(match.team_b_id)}
-        score={match.score_b}
-        isWinner={bWon}
-        isLoser={aWon}
-        nearFinal={nearFinalB}
-      />
+      <Slot name={bye ? "Isento (bye)" : m.team_b_id && m.team_b_id > 0 ? teamShort(byId.get(m.team_b_id), m.team_b_id) : "A definir"}
+        score={m.score_b} win={w === "b"} lose={w === "a"} blank={!bye && (!m.team_b_id || m.team_b_id <= 0)} />
 
-      {canRegister && (
-        <div className="p-2 border-t border-[var(--border-subtle)] bg-[var(--bg-subtle)]/30">
-          <button
-            onClick={() => onOpenScoring(match.id)}
-            className="w-full h-8 text-xs font-semibold rounded bg-[var(--text-primary)] text-[var(--bg-surface)] hover:opacity-90 transition"
-          >
-            Lançar Pontuação
-          </button>
-        </div>
-      )}
+      {canScore && <div className="p-2 border-t border-[var(--border-subtle)]"><button onClick={() => onScore(m)} className="btn btn-solid w-full h-8">Lançar resultado</button></div>}
 
       {canAssign && (
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            const n = parseInt(tableInput, 10);
-            if (n > 0) {
-              onAssign(match.id, n);
-              setTableInput("");
-            }
-          }}
-          className="p-2 border-t border-[var(--border-subtle)] bg-[var(--bg-subtle)]/30 flex gap-1.5"
-        >
-          <input
-            type="number"
-            min="1"
-            placeholder="Nº Mesa"
-            value={tableInput}
-            onChange={(e) => setTableInput(e.target.value)}
-            className="w-20 h-7 px-2 text-xs font-mono rounded border border-[var(--border-strong)] bg-[var(--bg-surface)] focus:outline-none"
-          />
-          <button
-            type="submit"
-            disabled={!tableInput || parseInt(tableInput, 10) <= 0}
-            className="flex-1 h-7 text-xs rounded bg-[var(--brand-wine)] text-white font-medium disabled:opacity-40 transition"
-          >
-            Atribuir Mesa
-          </button>
+        <form onSubmit={(e) => { e.preventDefault(); const n = parseInt(table, 10); if (n > 0) { onAssign(m.id, n); setTable(""); } }}
+          className="p-2 border-t border-[var(--border-subtle)] flex gap-1.5">
+          <input type="number" min="1" placeholder="Nº" value={table} onChange={(e) => setTable(e.target.value)}
+            className="w-16 h-8 px-2 text-xs font-mono rounded border border-[var(--border-strong)] bg-[var(--bg-canvas)] focus:outline-none" />
+          <button type="submit" disabled={!table || parseInt(table, 10) <= 0} className="btn btn-wine flex-1 h-8">Atribuir mesa</button>
         </form>
       )}
 
       {canStart && (
-        <div className="p-2 border-t border-[var(--border-subtle)] bg-[var(--bg-subtle)]/30 flex gap-1.5">
-          <button
-            onClick={() => onUnassign(match.id)}
-            className="h-7 px-2.5 text-xs font-mono rounded border border-[var(--border-subtle)] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)]"
-            title="Retirar mesa"
-          >
-            Retirar
-          </button>
-          <button
-            onClick={() => onStart(match.id)}
-            className="flex-1 h-7 text-xs rounded bg-[#1b6e44] hover:bg-[#155836] text-white font-semibold transition"
-          >
-            Iniciar Jogo
-          </button>
+        <div className="p-2 border-t border-[var(--border-subtle)] flex gap-1.5">
+          <button onClick={() => onUnassign(m.id)} className="btn h-8 px-2.5" title="Retirar mesa"><Undo2 size={12} /></button>
+          <button onClick={() => onStart(m.id)} className="btn btn-go flex-1 h-8"><Play size={12} /> Iniciar</button>
+        </div>
+      )}
+
+      {!ready && !bye && (
+        <div className="px-2.5 py-1.5 border-t border-[var(--border-subtle)] text-[9px] font-mono uppercase tracking-wider text-[var(--text-muted)]">
+          Aguarda apuramento
         </div>
       )}
     </div>
   );
 }
 
-function TeamRow({
-  name,
-  score,
-  isWinner,
-  isLoser,
-  nearFinal,
-}: {
-  name: string;
-  score: number | null;
-  isWinner: boolean;
-  isLoser: boolean;
-  nearFinal: boolean;
-}) {
+function Slot({ name, score, win, lose, blank }: { name: string; score: number | null; win: boolean; lose: boolean; blank: boolean }) {
   return (
-    <div
-      className={`team-slot ${isWinner ? "is-winner bar-left" : ""} ${
-        isLoser ? "opacity-55" : ""
-      }`}
-    >
-      <div className="flex items-center gap-1.5 min-w-0 flex-1">
-        <span
-          className={`text-xs truncate ${
-            isWinner ? "font-bold text-[var(--text-primary)]" : "font-medium"
-          }`}
-          title={name}
-        >
-          {name}
-        </span>
-        {nearFinal && (
-          <span className="text-[9px] font-mono uppercase px-1 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 font-bold shrink-0">
-            Final
-          </span>
-        )}
-      </div>
-      <span
-        className={`font-mono text-xs tabular-nums shrink-0 ${
-          isWinner
-            ? "font-bold text-[#1b6e44] dark:text-[#4ade80]"
-            : "text-[var(--text-muted)]"
-        }`}
-      >
-        {score ?? "-"}
-      </span>
+    <div className={`team-slot ${win ? "is-winner" : ""} ${lose ? "is-loser" : ""}`}>
+      <span className={`text-xs truncate ${win ? "font-bold" : "font-medium"} ${blank ? "italic text-[var(--text-muted)]" : ""}`} title={name}>{name}</span>
+      <span className="font-mono text-sm tabular-nums shrink-0 font-black" style={{ color: win ? "var(--felt)" : "var(--text-muted)" }}>{score ?? "-"}</span>
     </div>
   );
 }

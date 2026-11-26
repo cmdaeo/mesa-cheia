@@ -1,214 +1,211 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { Dices, ArrowRight } from "lucide-react";
+import { Dices, ArrowRight, Minus, Plus, Target } from "lucide-react";
 import { api } from "../lib/api";
-import type { Preset } from "../lib/types";
-import { toast } from "../lib/toast";
+import type { GameMode, Preset, ScoringConfig } from "../lib/types";
+import { formatShape, isIndividual, modeMeta, sizeBounds } from "../lib/domain";
+import { defaultScoring, normalizeScoring, rulerLabel, scoringError, victoryLabel } from "../lib/scoring";
+import { workedExample } from "../lib/playbook";
 import AppShell from "../components/AppShell";
+import ModePicker from "../components/ModePicker";
+import FormatSimulator from "../components/FormatSimulator";
+import ScoringPanel from "../components/ScoringPanel";
+import { toast } from "../lib/toast";
 
-const QUICK_WINS = [5, 7, 10, 12, 15];
-
-const YEAR_SHORT = () => String(new Date().getFullYear()).slice(-2);
-const YEAR_FULL = () => String(new Date().getFullYear());
-
-const RANDOM_NAMES: Array<string> = [
-  `SuecaCopa ${YEAR_SHORT()}`,
-  "Sueca Champions League",
-  `Grand Prix de Aveiro ${YEAR_SHORT()}`,
-  `Grand Prix de Nogueira ${YEAR_SHORT()}`,
-  `Nogueira Masters ${YEAR_SHORT()}`,
-  "Taça dos Campeões de Sueca",
-  "Supertaça",
-  "Liga Nogueirense da Sueca",
-  `Mundial de Sueca ${YEAR_SHORT()}`,
-  `Tour de Sueca ${YEAR_FULL()}`,
-
-  "Jogo Fino",
-  "Corte Fino",
-  "Sueca a Fino",
-  "Sueca de Alta Pressão",
-  "Bebe Fino, Joga Fino",
-  "És Fino na Sueca?",
-  "Gostas de Finos ou das Finas?",
-  "Mesa pros Finos, Cama pra Finas",
-
-  "Clássico Nogueirense",
-  `Troféu Café Nogueirense ${YEAR_SHORT()}`,
-  "Masters de Sever",
-  "Taça das 4 Riscas",
-  "Puxa-Trunfo",
-];
-
-function pickRandomName(current: string): string {
-  const pool = RANDOM_NAMES.filter((n) => n !== current);
-  return pool[Math.floor(Math.random() * pool.length)] ?? RANDOM_NAMES[0];
-}
+const YEAR = () => String(new Date().getFullYear()).slice(-2);
+const CARDS = [`SuecaCopa ${YEAR()}`, "Taça dos Campeões", "Jogo Fino", "Corte Fino", "Mesa pros Finos", "Clássico Nogueirense", "Puxa-Trunfo", "Masters de Sever", "Sueca de Alta-Pressão", "Bebe Fino, Joga Fino", "Gostas dos finos ou das finas?"];
+const BALL = [`Taça de Nogueira ${YEAR()}`, "Champions do Balcão", "Supertaça do Café", "Copa Sever", "Mundialito do Parque", "Troféu 4 Riscas"];
+const LEAGUE = [`Liga Nogueirense ${YEAR()}`, "Campeonato do Balcão", "Pontos Corridos de Sever", "Liga da Aldeia"];
+const pool = (m: string) => (m === "knockout" ? BALL : m === "league" ? LEAGUE : CARDS);
+const pick = (m: string, cur: string) => {
+  const p = pool(m).filter((x) => x !== cur);
+  return p[Math.floor(Math.random() * p.length)] ?? pool(m)[0];
+};
 
 export default function Setup() {
   const { presetId } = useParams();
   const navigate = useNavigate();
   const [preset, setPreset] = useState<Preset | null>(null);
-  const [name, setName] = useState(() => pickRandomName(""));
-  const [targetWins, setTargetWins] = useState(10);
+  const [name, setName] = useState("");
+  const [mode, setMode] = useState<GameMode>("fixed_pairs");
+  const [size, setSize] = useState(2);
+  const [scoring, setScoring] = useState<ScoringConfig>(defaultScoring("fixed_pairs"));
+  const [forecast, setForecast] = useState(8);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    api
-      .listPresets()
-      .then((list) => {
-        const found = list.find((p) => p.id === presetId) ?? null;
-        setPreset(found);
-      })
-      .catch((e) => toast.error(String(e)));
+    api.listPresets().then((list) => {
+      const p = list.find((x) => x.id === presetId) ?? list[0] ?? null;
+      setPreset(p);
+      if (p) {
+        setMode(p.mode); setSize(p.team_size);
+        setScoring(normalizeScoring(p.scoring, p.mode));
+        setName(pick(p.mode, ""));
+        setForecast(isIndividual(p.mode) ? p.team_size * 4 : 8);
+      }
+    }).catch((e) => toast.error(e instanceof Error ? e.message : String(e)));
   }, [presetId]);
 
-  function randomizeName() {
-    setName((prev) => pickRandomName(prev));
-  }
+  const meta = modeMeta(mode);
+  const bounds = sizeBounds(mode);
+  const shape = useMemo(() => formatShape(mode, forecast, size, scoring.target_wins), [mode, forecast, size, scoring.target_wins]);
+  const example = useMemo(() => workedExample(mode, forecast, size, scoring), [mode, forecast, size, scoring]);
+  const error = scoringError(scoring, mode);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
-    if (!presetId || !name.trim()) return;
+    if (!preset || !name.trim()) return;
+    if (error) { toast.error(error); return; }
     setBusy(true);
     try {
-      const created = await api.createTournament({
-        preset_id: presetId,
-        name: name.trim(),
-        target_wins: targetWins,
-      });
-      navigate(`/registration/${created.id}`);
+      const t = await api.createTournament({ preset_id: preset.id, name: name.trim(), mode, team_size: size, scoring });
+      navigate(`/registration/${t.id}`);
     } catch (err) {
-      toast.error(String(err));
-    } finally {
-      setBusy(false);
-    }
+      toast.error(err instanceof Error ? err.message : String(err));
+    } finally { setBusy(false); }
   }
 
   return (
-    <AppShell
-      title="Configurar Torneio"
-      subtitle={preset?.name}
-      showBack
-      backTo="/new-tournament"
-    >
-      <form
-        onSubmit={submit}
-        className="max-w-lg mx-auto surface-card rounded-lg p-6 space-y-6"
-      >
-        {preset && (
-          <div className="pb-4 border-b border-[var(--border-subtle)] flex items-start justify-between gap-4">
+    <AppShell wide title="Configurar torneio" subtitle={preset?.name} showBack backTo="/new-tournament">
+      <form onSubmit={submit} className="grid grid-cols-1 xl:grid-cols-[1fr_352px] gap-5 items-start">
+        <div className="space-y-5 min-w-0">
+          <section className="surface-card rounded-xl p-5 space-y-6">
             <div>
-              <div className="text-[10px] font-mono uppercase tracking-wider text-[var(--text-muted)] mb-1">
-                Formato Selecionado
+              <div className="flex items-center justify-between mb-2">
+                <label className="text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)]">Nome do torneio</label>
+                <button type="button" onClick={() => setName((p) => pick(mode, p))}
+                  className="text-xs font-mono text-[var(--wine)] hover:underline flex items-center gap-1">
+                  <Dices size={13} /> Sortear nome
+                </button>
               </div>
-              <div className="text-base font-bold">{preset.name}</div>
-              <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-                {preset.description}
+              <input autoFocus value={name} onChange={(e) => setName(e.target.value)}
+                placeholder="Ex.: Taça do Balcão" className="field h-12 text-base font-bold" />
+            </div>
+
+            <div>
+              <label className="text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)] block mb-1">Formato de jogo</label>
+              <p className="text-[11px] text-[var(--text-muted)] mb-2.5 leading-snug">
+                Cada cartão diz quem inscreves, como nascem as rondas e como o torneio fecha.
+                O painel por baixo explica o formato selecionado passo a passo.
+              </p>
+              <ModePicker
+                value={mode} teamSize={size} participants={forecast} scoring={scoring}
+                onChange={(m) => {
+                  setMode(m);
+                  const b = sizeBounds(m);
+                  const nextSize = Math.min(b.max, Math.max(b.min, size));
+                  setSize(nextSize);
+                  setScoring((s) => normalizeScoring({
+                    ...s,
+                    allow_draws: m === "knockout" ? false : m === "league" ? true : s.allow_draws,
+                    win_points: m === "knockout" || m === "league" ? 3 : s.win_points,
+                    draw_points: m === "knockout" || m === "league" ? 1 : s.draw_points,
+                  }, m));
+                  setName((p) => (p ? pick(m, p) : p));
+                  setForecast(isIndividual(m) ? Math.max(8, nextSize * 4) : 8);
+                }}
+              />
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between mb-2">
+                <label className="text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)]">Pessoas por equipa</label>
+                <span className="font-mono text-lg font-black" style={{ color: meta.hue }}>{size}</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button type="button" disabled={size <= bounds.min} onClick={() => setSize((v) => Math.max(bounds.min, v - 1))}
+                  className="btn w-9 px-0" aria-label="Menos um"><Minus size={13} /></button>
+                <input type="range" min={bounds.min} max={bounds.max} value={size}
+                  onChange={(e) => setSize(Number(e.target.value))} className="flex-1" />
+                <button type="button" disabled={size >= bounds.max} onClick={() => setSize((v) => Math.min(bounds.max, v + 1))}
+                  className="btn w-9 px-0" aria-label="Mais um"><Plus size={13} /></button>
+              </div>
+              <div className="flex gap-1.5 mt-2 flex-wrap">
+                {[1, 2, 3, 5, 7, 11].filter((n) => n >= bounds.min && n <= bounds.max).map((n) => (
+                  <button key={n} type="button" onClick={() => setSize(n)}
+                    className="h-7 px-2.5 rounded-md font-mono text-[11px] font-bold border transition"
+                    style={{
+                      background: size === n ? meta.hue : "var(--bg-subtle)",
+                      color: size === n ? "#fff" : "var(--text-secondary)",
+                      borderColor: size === n ? meta.hue : "var(--border-subtle)",
+                    }}>{n}v{n}</button>
+                ))}
+              </div>
+              <p className="text-[11px] text-[var(--text-muted)] mt-2 leading-snug">
+                {isIndividual(mode)
+                  ? `${forecast} pessoas → ${shape.teams} equipas de ${size}. O total de inscritos tem de ser múltiplo de ${size}.`
+                  : `Cada inscrição cria uma equipa de exatamente ${size} pessoa(s).`}
               </p>
             </div>
-            <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded surface-subtle text-[var(--text-secondary)] shrink-0">
-              {preset.registration === "pairs" ? "Duplas" : "Individual"}
-            </span>
-          </div>
-        )}
+          </section>
 
-        {/* Nome do Torneio + Randomizer */}
-        <div>
-          <div className="flex items-center justify-between mb-2">
-            <label className="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-              Nome do Torneio
-            </label>
-            <button
-              type="button"
-              onClick={randomizeName}
-              className="text-xs font-mono text-[var(--brand-wine)] hover:underline flex items-center gap-1"
-              title="Gerar outro nome aleatório"
-            >
-              <Dices size={13} />
-              <span>Sortear nome</span>
-            </button>
-          </div>
+          <section className="surface-card rounded-xl overflow-hidden">
+            <div className="px-4 py-2.5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-3"
+              style={{ background: "color-mix(in oklab, var(--brass) 8%, var(--bg-subtle))" }}>
+              <span className="flex items-center gap-2 text-xs font-bold" style={{ color: "var(--brass)" }}>
+                <Target size={14} /> Pontuação
+              </span>
+              <span className="text-[10px] font-mono text-[var(--text-muted)] truncate">{rulerLabel(scoring)}</span>
+            </div>
+            <div className="p-4">
+              <ScoringPanel value={scoring} onChange={setScoring} mode={mode} teamSize={size} />
+            </div>
+          </section>
 
-          <div className="flex gap-2">
-            <input
-              type="text"
-              autoFocus
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="Ex: Taça do Balcão"
-              className="flex-1 h-11 px-3.5 rounded-md border border-[var(--border-strong)] bg-[var(--bg-canvas)] text-sm font-medium focus:outline-none focus:border-[var(--brand-wine)]"
-            />
-            <button
-              type="button"
-              onClick={randomizeName}
-              className="w-11 h-11 rounded-md surface-subtle hover:bg-[var(--bg-hover)] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition shrink-0"
-              title="Sortear nome"
-            >
-              <Dices size={18} />
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => navigate("/new-tournament")} className="btn h-10 px-4">Cancelar</button>
+            <button type="submit" disabled={!name.trim() || busy || !!error} className="btn btn-go h-10 px-5">
+              {busy ? "A criar…" : "Continuar para inscrições"}<ArrowRight size={14} />
             </button>
           </div>
         </div>
 
-        {/* Objetivo de Vitórias */}
-        <div>
-          <div className="flex items-center justify-between mb-2">
-            <label className="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-              Vitórias para Ganhar
-            </label>
-            <span className="text-xs font-mono font-bold text-[var(--brand-wine)]">
-              {targetWins} {targetWins === 1 ? "vitória" : "vitórias"}
-            </span>
+        <aside className="space-y-4 xl:sticky xl:top-20">
+          <FormatSimulator mode={mode} teamSize={size} targetWins={scoring.target_wins}
+            participants={forecast} onParticipants={setForecast} />
+
+          <div className="surface-card rounded-xl p-4">
+            <div className="text-[10px] font-mono uppercase tracking-[0.2em] text-[var(--text-muted)] font-bold mb-2.5">Resumo</div>
+            <dl className="space-y-1.5 text-xs">
+              <Line k="Formato" v={`${meta.glyph} ${meta.label}`} />
+              <Line k="Inscreves" v={meta.registration === "individual" ? "Pessoas" : "Equipas"} />
+              <Line k="Equipa de" v={`${size} pessoa(s)`} />
+              <Line k="Rondas" v={meta.closed ? "Automáticas" : "Manuais"} />
+              <Line k="Jogo" v={rulerLabel(scoring)} />
+              <Line k="Empates" v={scoring.allow_draws && mode !== "knockout" ? "permitidos" : "não"} />
+              <Line k="Tabela" v={`${scoring.win_points} / ${scoring.draw_points} / ${scoring.loss_points}`} />
+              <Line k="Fecha em" v={victoryLabel(scoring, mode)} />
+            </dl>
           </div>
 
-          <div className="flex items-center gap-2 mb-2.5">
-            {QUICK_WINS.map((w) => (
-              <button
-                key={w}
-                type="button"
-                onClick={() => setTargetWins(w)}
-                className={`flex-1 h-9 rounded-md font-mono text-xs font-bold border transition ${
-                  targetWins === w
-                    ? "bg-[var(--text-primary)] text-[var(--bg-surface)] border-[var(--text-primary)]"
-                    : "surface-subtle text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
-                }`}
-              >
-                {w}
-              </button>
-            ))}
+          <div className="surface-card rounded-xl p-4">
+            <div className="text-[10px] font-mono uppercase tracking-[0.2em] text-[var(--text-muted)] font-bold mb-2.5">
+              O que vai acontecer
+            </div>
+            <ul className="space-y-1.5">
+              {example.lines.map((l) => (
+                <li key={l} className="flex gap-2 text-[11px] leading-snug text-[var(--text-secondary)]">
+                  <span className="shrink-0 mt-[5px] w-1 h-1 rounded-full" style={{ background: meta.hue }} />
+                  <span>{l}</span>
+                </li>
+              ))}
+            </ul>
+            {example.warning && (
+              <p className="mt-2.5 text-[11px] leading-snug rounded-md px-2.5 py-1.5"
+                style={{ background: "color-mix(in oklab, var(--clay) 11%, transparent)", color: "var(--text-secondary)" }}>
+                {example.warning}
+              </p>
+            )}
           </div>
-
-          <input
-            type="number"
-            min={1}
-            max={100}
-            value={targetWins}
-            onChange={(e) =>
-              setTargetWins(
-                Math.max(1, Math.min(100, Number(e.target.value) || 1))
-              )
-            }
-            className="w-full h-10 px-3 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs font-mono focus:outline-none"
-          />
-        </div>
-
-        <div className="pt-2 flex justify-end gap-2">
-          <button
-            type="button"
-            onClick={() => navigate("/new-tournament")}
-            className="h-10 px-4 rounded-md border border-[var(--border-subtle)] text-xs font-medium hover:bg-[var(--bg-subtle)]"
-          >
-            Cancelar
-          </button>
-          <button
-            type="submit"
-            disabled={!name.trim() || busy}
-            className="h-10 px-5 rounded-md bg-[#1b6e44] hover:bg-[#155836] text-white text-xs font-semibold disabled:opacity-40 flex items-center gap-2 transition"
-          >
-            <span>{busy ? "A criar…" : "Continuar para Inscrições"}</span>
-            <ArrowRight size={14} />
-          </button>
-        </div>
+        </aside>
       </form>
     </AppShell>
   );
 }
+
+const Line = ({ k, v }: { k: string; v: string }) => (
+  <div className="flex justify-between gap-3">
+    <dt className="text-[var(--text-muted)] shrink-0">{k}</dt>
+    <dd className="font-semibold text-right truncate">{v}</dd>
+  </div>
+);

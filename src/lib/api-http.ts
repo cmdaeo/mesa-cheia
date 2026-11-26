@@ -1,146 +1,84 @@
-import type { Preset, Tournament, Player, Match, TeamWithPlayers } from "./types";
+import type {
+  AuditEntry, Match, MesaApi, Player, Preset, RemoteInfo, TeamWithPlayers, Tournament,
+} from "./types";
 
-const SESSION_KEY = "mesa_session";
-
-function getToken(): string | null {
-  return localStorage.getItem(SESSION_KEY);
-}
-
+const KEY = "mesa_session";
+const getToken = () => localStorage.getItem(KEY);
 function setToken(t: string | null) {
-  if (t) localStorage.setItem(SESSION_KEY, t);
-  else localStorage.removeItem(SESSION_KEY);
+  if (t) localStorage.setItem(KEY, t);
+  else localStorage.removeItem(KEY);
 }
 
-async function req<T>(path: string, opts: RequestInit = {}): Promise<T> {
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-  };
+async function raw(path: string, opts: RequestInit = {}): Promise<Response> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
   const t = getToken();
   if (t) headers["X-Session"] = t;
   Object.assign(headers, opts.headers || {});
-
-  const r = await fetch(path, {
-    ...opts,
-    headers,
-    credentials: "same-origin",
-  });
-  if (!r.ok) {
-    const text = await r.text().catch(() => r.statusText);
-    throw new Error(text || `${r.status}`);
-  }
+  const r = await fetch(path, { ...opts, headers, credentials: "same-origin" });
+  if (!r.ok) throw new Error((await r.text().catch(() => r.statusText)) || `${r.status}`);
+  return r;
+}
+async function req<T>(path: string, opts: RequestInit = {}): Promise<T> {
+  const r = await raw(path, opts);
   if (r.status === 204) return undefined as T;
   return r.json();
 }
+const post = (body?: unknown): RequestInit => ({ method: "POST", body: JSON.stringify(body ?? {}) });
+const hostOnly = (what: string) => () => { throw new Error(`${what} só está disponível no computador principal.`); };
 
-export const httpApi = {
+export const httpApi: MesaApi = {
   listPresets: () => req<Preset[]>("/api/presets"),
+  createTournament: hostOnly("Criar torneios") as MesaApi["createTournament"],
+  getTournament: (id) => req<Tournament>(`/api/tournaments/${id}`),
   listTournaments: () => req<Tournament[]>("/api/tournaments"),
-  createTournament: async (_input: import("./types").CreateTournamentInput) => {
-    throw new Error(
-      "Criar torneios só está disponível no PC. Usa o modo remoto apenas para operar o torneio."
-    );
+  deleteTournament: (id) => req<void>(`/api/tournaments/${id}/delete`, post()),
+  planTournamentUpdate: (id, patch) => req(`/api/tournaments/${id}/plan`, post({ patch })),
+  updateTournament: (id, patch, reset) => req<Tournament>(`/api/tournaments/${id}/update`, post({ patch, reset })),
+
+  addPlayer: (tid, name) => req<Player>(`/api/tournaments/${tid}/players`, post({ name })),
+  listPlayers: (tid) => req<Player[]>(`/api/tournaments/${tid}/players`),
+  removePlayer: (id) => req<void>(`/api/players/${id}/remove`, post()),
+
+  addTeam: (tid, playerNames, teamName) =>
+    req<TeamWithPlayers>(`/api/tournaments/${tid}/teams`, post({ player_names: playerNames, team_name: teamName ?? null })),
+  addTeamPair: (tid, a, b) =>
+    req<TeamWithPlayers>(`/api/tournaments/${tid}/team_pairs`, post({ player_a_name: a, player_b_name: b })),
+  updateTeam: (id, name, playerNames) =>
+    req<TeamWithPlayers>(`/api/teams/${id}/update`, post({ name: name ?? null, player_names: playerNames ?? null })),
+  listTeams: (tid) => req<TeamWithPlayers[]>(`/api/tournaments/${tid}/teams`),
+  removeTeam: (id) => req<void>(`/api/teams/${id}/remove`, post()),
+
+  startTournament: (tid) => req<Match[]>(`/api/tournaments/${tid}/start`, post()),
+  nextRound: (tid) => req<Match[]>(`/api/tournaments/${tid}/next_round`, post()),
+  listMatches: (tid) => req<Match[]>(`/api/tournaments/${tid}/matches`),
+  registerResult: (mid, resultType, scoreA, scoreB, winner) =>
+    req<void>(`/api/matches/${mid}/result`, post({ result_type: resultType, score_a: scoreA, score_b: scoreB, winner })),
+  revertResult: (mid) => req<void>(`/api/matches/${mid}/revert`, post()),
+  assignTable: (mid, tableNo) => req<void>(`/api/matches/${mid}/assign`, post({ table_no: tableNo })),
+  unassignTable: (mid) => req<void>(`/api/matches/${mid}/unassign`, post()),
+  startMatch: (mid) => req<void>(`/api/matches/${mid}/start`, post()),
+  restartTournament: (tid, shuffleSeed) => req<void>(`/api/tournaments/${tid}/restart`, post({ shuffle_seed: shuffleSeed })),
+
+  exportTournamentCsv: async (tid) => (await raw(`/api/tournaments/${tid}/export.csv`)).text(),
+  exportTournamentJson: async (tid) => (await raw(`/api/tournaments/${tid}/export.json`)).text(),
+  manualBackup: async () => (await req<{ path: string }>("/api/backup", post())).path,
+  listAuditLog: (limit) => req<AuditEntry[]>(`/api/audit?limit=${limit ?? 200}`),
+
+  startRemoteServer: hostOnly("Ligar o servidor") as MesaApi["startRemoteServer"],
+  stopRemoteServer: async () => {},
+  getRemoteInfo: async (): Promise<RemoteInfo> => {
+    const i = await req<{ ip: string; has_password: boolean }>("/api/session/info");
+    return { running: true, ip: i.ip, port: null, has_password: i.has_password };
   },
-  getTournament: (id: number) => req<Tournament>(`/api/tournaments/${id}`),
-  deleteTournament: (id: number) =>
-    req<void>(`/api/tournaments/${id}/delete`, { method: "POST" }),
-  addPlayer: (tid: number, name: string) =>
-    req<Player>(`/api/tournaments/${tid}/players`, {
-      method: "POST",
-      body: JSON.stringify({ name }),
-    }),
-  addTeamPair: (tid: number, a: string, b: string) =>
-    req<TeamWithPlayers>(`/api/tournaments/${tid}/team_pairs`, {
-      method: "POST",
-      body: JSON.stringify({ player_a_name: a, player_b_name: b }),
-    }),
-  listPlayers: (tid: number) =>
-    req<Player[]>(`/api/tournaments/${tid}/players`),
-  startTournament: (tid: number) =>
-    req<void>(`/api/tournaments/${tid}/start`, { method: "POST" }),
-  nextRound: (tid: number) =>
-    req<void>(`/api/tournaments/${tid}/next_round`, { method: "POST" }),
-  registerResult: (
-    mid: number,
-    t: string,
-    a?: number,
-    b?: number,
-    winner?: "a" | "b"
-  ) =>
-    req<void>(`/api/matches/${mid}/result`, {
-      method: "POST",
-      body: JSON.stringify({
-        result_type: t,
-        score_a: a,
-        score_b: b,
-        winner,
-      }),
-    }),
-  revertResult: (mid: number) =>
-    req<void>(`/api/matches/${mid}/revert`, { method: "POST" }),
-  listMatches: (tid: number) =>
-    req<Match[]>(`/api/tournaments/${tid}/matches`),
-  listTeams: (tid: number) =>
-    req<TeamWithPlayers[]>(`/api/tournaments/${tid}/teams`),
+  setAdminPassword: hostOnly("Alterar a password") as MesaApi["setAdminPassword"],
+  hasAdminPassword: async () => (await req<{ has_password: boolean }>("/api/session/info")).has_password,
 
-  assignTable: (mid: number, table_no: number) =>
-    req<void>(`/api/matches/${mid}/assign`, {
-      method: "POST",
-      body: JSON.stringify({ table_no }),
-    }),
-  unassignTable: (mid: number) =>
-    req<void>(`/api/matches/${mid}/unassign`, { method: "POST" }),
-  startMatch: (mid: number) =>
-    req<void>(`/api/matches/${mid}/start`, { method: "POST" }),
-    restartTournament: (tid: number, shuffle_seed: boolean) =>
-    req<void>(`/api/tournaments/${tid}/restart`, {
-      method: "POST",
-      body: JSON.stringify({ shuffle_seed }),
-    }),
-  removeTeam: (team_id: number) =>
-    req<void>(`/api/teams/${team_id}/remove`, { method: "POST" }),
-  removePlayer: (player_id: number) =>
-    req<void>(`/api/players/${player_id}/remove`, { method: "POST" }),
-
-  // Auth
   me: () => req<{ role: string }>("/api/auth/me"),
-  sessionInfo: () =>
-    req<{ ip: string; has_password: boolean }>("/api/session/info"),
-  login: async (password: string) => {
-    const r = await req<{ token: string }>("/api/auth/login", {
-      method: "POST",
-      body: JSON.stringify({ password }),
-    });
+  sessionInfo: () => req<{ ip: string; has_password: boolean }>("/api/session/info"),
+  login: async (password) => {
+    const r = await req<{ token: string }>("/api/auth/login", post({ password }));
     setToken(r.token);
     return r;
   },
-  logout: async () => {
-    await req<void>("/api/auth/logout", { method: "POST" });
-    setToken(null);
-  },
-
-  // Remote control
-  startRemoteServer: async () => {
-    throw new Error("Só disponível no PC");
-  },
-  stopRemoteServer: async () => {},
-  getRemoteInfo: async () => {
-    const info = await req<{ ip: string; has_password: boolean }>(
-      "/api/session/info"
-    );
-    return {
-      running: true,
-      ip: info.ip,
-      port: null,
-      has_password: info.has_password,
-    };
-  },
-  setAdminPassword: async () => {
-    throw new Error("Só disponível no PC");
-  },
-  hasAdminPassword: async () => {
-    const info = await req<{ ip: string; has_password: boolean }>(
-      "/api/session/info"
-    );
-    return info.has_password;
-  },
+  logout: async () => { await req<void>("/api/auth/logout", post()); setToken(null); },
 };

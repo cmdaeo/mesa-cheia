@@ -34,16 +34,10 @@ pub struct AppDb {
 impl AppDb {
     pub fn init(db_path: &Path) -> Result<Self, DbError> {
         let mut conn = Connection::open(db_path)?;
-
-        // WAL obrigatório
         let mode: String = conn.query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))?;
         if mode.to_lowercase() != "wal" {
             return Err(DbError::Validation(format!("WAL não ativado: {}", mode)));
         }
-
-        // NORMAL em WAL é seguro (fsync no commit, sync extra apenas em checkpoint)
-        // autocheckpoint a cada 1000 páginas (~4 MB) mantém WAL pequeno
-        // journal_size_limit evita crescimento anormal
         conn.execute_batch(
             "PRAGMA synchronous = NORMAL;
              PRAGMA foreign_keys = ON;
@@ -51,20 +45,16 @@ impl AppDb {
              PRAGMA wal_autocheckpoint = 1000;
              PRAGMA journal_size_limit = 67108864;",
         )?;
-
-        // Verificação de integridade - avisa mas não bloqueia o arranque,
-        // para que o utilizador veja o estado em vez de uma app que não abre.
         match conn.query_row::<String, _, _>("PRAGMA integrity_check", [], |r| r.get(0)) {
             Ok(v) if v.eq_ignore_ascii_case("ok") => {}
             Ok(v) => eprintln!("[db] integrity_check = {}", v),
-            Err(e) => eprintln!("[db] integrity_check falhou ao executar: {}", e),
+            Err(e) => eprintln!("[db] integrity_check falhou: {}", e),
         }
-
         Self::migrate(&mut conn)?;
         Ok(Self { conn: Arc::new(Mutex::new(conn)) })
     }
 
-        fn migrate(conn: &mut Connection) -> Result<(), DbError> {
+    fn migrate(conn: &mut Connection) -> Result<(), DbError> {
         let tx = conn.transaction()?;
         tx.execute_batch(
             r#"
@@ -79,31 +69,39 @@ impl AppDb {
                 finished_at INTEGER,
                 seed INTEGER NOT NULL DEFAULT 0
             );
-
             CREATE TABLE IF NOT EXISTS players (
                 id INTEGER PRIMARY KEY,
                 tournament_id INTEGER NOT NULL,
                 name TEXT NOT NULL,
-                wins INTEGER DEFAULT 0,
-                losses INTEGER DEFAULT 0,
-                points_for INTEGER DEFAULT 0,
-                points_against INTEGER DEFAULT 0,
+                wins INTEGER NOT NULL DEFAULT 0,
+                losses INTEGER NOT NULL DEFAULT 0,
+                draws INTEGER NOT NULL DEFAULT 0,
+                points_for INTEGER NOT NULL DEFAULT 0,
+                points_against INTEGER NOT NULL DEFAULT 0,
                 FOREIGN KEY(tournament_id) REFERENCES tournaments(id) ON DELETE CASCADE
             );
-
             CREATE TABLE IF NOT EXISTS teams (
                 id INTEGER PRIMARY KEY,
                 tournament_id INTEGER NOT NULL,
+                name TEXT,
                 player_a_id INTEGER NOT NULL,
                 player_b_id INTEGER,
                 round_formed INTEGER,
-                wins INTEGER DEFAULT 0,
-                losses INTEGER DEFAULT 0,
-                points_for INTEGER DEFAULT 0,
-                points_against INTEGER DEFAULT 0,
+                wins INTEGER NOT NULL DEFAULT 0,
+                losses INTEGER NOT NULL DEFAULT 0,
+                draws INTEGER NOT NULL DEFAULT 0,
+                points_for INTEGER NOT NULL DEFAULT 0,
+                points_against INTEGER NOT NULL DEFAULT 0,
                 FOREIGN KEY(tournament_id) REFERENCES tournaments(id) ON DELETE CASCADE
             );
-
+            CREATE TABLE IF NOT EXISTS team_members (
+                team_id INTEGER NOT NULL,
+                player_id INTEGER NOT NULL,
+                slot INTEGER NOT NULL,
+                PRIMARY KEY (team_id, player_id),
+                FOREIGN KEY(team_id) REFERENCES teams(id) ON DELETE CASCADE,
+                FOREIGN KEY(player_id) REFERENCES players(id) ON DELETE CASCADE
+            );
             CREATE TABLE IF NOT EXISTS partnerships (
                 id INTEGER PRIMARY KEY,
                 tournament_id INTEGER NOT NULL,
@@ -112,13 +110,13 @@ impl AppDb {
                 round INTEGER NOT NULL,
                 team_id INTEGER NOT NULL
             );
-
             CREATE TABLE IF NOT EXISTS matches (
                 id INTEGER PRIMARY KEY,
                 tournament_id INTEGER NOT NULL,
                 round INTEGER NOT NULL,
-                table_no INTEGER NOT NULL,
-                team_a_id INTEGER NOT NULL,
+                table_no INTEGER NOT NULL DEFAULT 0,
+                bracket_position INTEGER,
+                team_a_id INTEGER NOT NULL DEFAULT 0,
                 team_b_id INTEGER,
                 score_a INTEGER,
                 score_b INTEGER,
@@ -129,7 +127,6 @@ impl AppDb {
                 assigned_at INTEGER,
                 FOREIGN KEY(tournament_id) REFERENCES tournaments(id) ON DELETE CASCADE
             );
-
             CREATE TABLE IF NOT EXISTS audit_log (
                 id INTEGER PRIMARY KEY,
                 ts INTEGER NOT NULL,
@@ -139,32 +136,58 @@ impl AppDb {
                 entity_id INTEGER,
                 detail TEXT
             );
-
             CREATE INDEX IF NOT EXISTS idx_matches ON matches(tournament_id, round, status);
             CREATE INDEX IF NOT EXISTS idx_players ON players(tournament_id);
             CREATE INDEX IF NOT EXISTS idx_teams ON teams(tournament_id);
+            CREATE INDEX IF NOT EXISTS idx_team_members_player ON team_members(player_id);
             CREATE INDEX IF NOT EXISTS idx_audit_ts ON audit_log(ts);
             "#,
         )?;
 
-        // Migrações incrementais para bases antigas
+        // Migrações incrementais (ignoradas se a coluna já existir).
+        let _ = tx.execute("ALTER TABLE tournaments ADD COLUMN seed INTEGER NOT NULL DEFAULT 0", []);
+        let _ = tx.execute("ALTER TABLE matches ADD COLUMN assigned_at INTEGER", []);
+        let _ = tx.execute("ALTER TABLE matches ADD COLUMN bracket_position INTEGER", []);
+        let _ = tx.execute("ALTER TABLE teams ADD COLUMN name TEXT", []);
+        let _ = tx.execute("ALTER TABLE teams ADD COLUMN draws INTEGER NOT NULL DEFAULT 0", []);
+        let _ = tx.execute("ALTER TABLE players ADD COLUMN draws INTEGER NOT NULL DEFAULT 0", []);
         let _ = tx.execute(
-            "ALTER TABLE tournaments ADD COLUMN seed INTEGER NOT NULL DEFAULT 0",
+            "CREATE INDEX IF NOT EXISTS idx_matches_bracket
+             ON matches(tournament_id, round, bracket_position)",
             [],
         );
-        let _ = tx.execute("ALTER TABLE matches ADD COLUMN assigned_at INTEGER", []);
 
+        // Backfill: equipas antigas (player_a_id/player_b_id) -> team_members.
+        let _ = tx.execute(
+            "INSERT OR IGNORE INTO team_members (team_id, player_id, slot)
+             SELECT id, player_a_id, 1 FROM teams WHERE player_a_id IS NOT NULL AND player_a_id > 0",
+            [],
+        );
+        let _ = tx.execute(
+            "INSERT OR IGNORE INTO team_members (team_id, player_id, slot)
+             SELECT id, player_b_id, 2 FROM teams WHERE player_b_id IS NOT NULL AND player_b_id > 0",
+            [],
+        );
+        // Backfill: jogos antigos de bracket usavam table_no como posição.
+        let _ = tx.execute(
+            "UPDATE matches SET bracket_position = table_no
+             WHERE bracket_position IS NULL
+               AND tournament_id IN (SELECT id FROM tournaments WHERE mode = 'knockout')",
+            [],
+        );
         tx.commit()?;
         Ok(())
     }
+
+    pub fn run_migrations_on(conn: &mut Connection) -> Result<(), DbError> {
+        Self::migrate(conn)
+    }
 }
 
-/// Força o WAL a ir para o ficheiro principal. Chamado no fecho da app.
 pub fn checkpoint(conn: &Connection) {
     let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
 }
 
-/// Regista uma ação no audit log (mesma transação da mutação).
 pub fn audit(
     conn: &Connection,
     actor: &str,
@@ -181,11 +204,7 @@ pub fn audit(
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_secs() as i64)
                 .unwrap_or(0),
-            actor,
-            action,
-            entity,
-            entity_id,
-            detail,
+            actor, action, entity, entity_id, detail,
         ],
     );
 }

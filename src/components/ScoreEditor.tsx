@@ -1,233 +1,164 @@
-import { useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Check, Handshake, Users } from "lucide-react";
+import { SCORE_MAX, type ScoringConfig } from "../lib/types";
+import { clamp, scoreModeMeta, openingScore, resolveScore } from "../lib/scoring";
 
 interface Props {
   teamAName: string;
   teamBName: string;
-  nearFinalA?: boolean;
-  nearFinalB?: boolean;
-  total?: number;
+  sizeA: number;
+  sizeB: number;
+  scoring: ScoringConfig;
+  mode: string;
   onSubmit: (a: number, b: number) => void;
 }
 
-export default function ScoreEditor({
-  teamAName,
-  teamBName,
-  nearFinalA,
-  nearFinalB,
-  total = 120,
-  onSubmit,
-}: Props) {
-  const half = Math.floor(total / 2);
-  const [a, setA] = useState(half);
-  const [b, setB] = useState(total - half);
+const STEPS = [-10, -1, 1, 10] as const;
 
-  function updateA(v: number) {
-    const c = Math.max(0, Math.min(total, v));
-    setA(c);
-    setB(total - c);
-  }
+export default function ScoreEditor({ teamAName, teamBName, sizeA, sizeB, scoring, mode, onSubmit }: Props) {
+  const [a, setA] = useState(() => openingScore(scoring)[0]);
+  const [b, setB] = useState(() => openingScore(scoring)[1]);
+  const firstInput = useRef<HTMLInputElement>(null);
+  const meta = scoreModeMeta(scoring.mode);
+  const split = scoring.mode === "split";
+  const perPlayer = scoring.unit === "player";
 
-  function updateB(v: number) {
-    const c = Math.max(0, Math.min(total, v));
-    setB(c);
-    setA(total - c);
-  }
+  useEffect(() => {
+    const [x, y] = openingScore(scoring);
+    setA(x); setB(y);
+    firstInput.current?.focus();
+    firstInput.current?.select();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scoring.mode, scoring.target, scoring.unit, teamAName, teamBName]);
 
-  const tie = a === b;
-  const aWins = !tie && a > b;
-  const bWins = !tie && b > a;
+  const setSide = (side: "a" | "b", value: number) => {
+    const v = clamp(value, 0, SCORE_MAX);
+    if (split) {
+      const capped = clamp(v, 0, scoring.target);
+      if (side === "a") { setA(capped); setB(scoring.target - capped); }
+      else { setB(capped); setA(scoring.target - capped); }
+      return;
+    }
+    if (side === "a") setA(v); else setB(v);
+  };
+
+  const resolved = useMemo(
+    () => resolveScore(scoring, a, b, sizeA, sizeB, mode),
+    [scoring, a, b, sizeA, sizeB, mode]
+  );
+
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !resolved.error) {
+        e.preventDefault();
+        onSubmit(a, b);
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [a, b, resolved.error, onSubmit]);
+
+  const verdict = resolved.error ? resolved.error
+    : resolved.winner === "draw" ? "Empate - os dois lados somam o valor de empate"
+    : `Vence ${resolved.winner === "a" ? teamAName : teamBName}`;
 
   return (
     <div className="space-y-3">
-      {/* Atalhos rápidos por equipa */}
-      <div className="grid grid-cols-2 gap-2">
-        <div className="surface-subtle rounded-md p-2">
-          <div className="text-[11px] font-bold truncate mb-1.5" title={teamAName}>
-            Vitória: {teamAName}
-          </div>
-          <div className="grid grid-cols-3 gap-1">
-            <button
-              type="button"
-              onClick={() => updateA(65)}
-              className="h-7 rounded text-[11px] font-mono font-semibold border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)]"
-            >
-              Normal
-            </button>
-            <button
-              type="button"
-              onClick={() => updateA(95)}
-              className="h-7 rounded text-[11px] font-mono font-semibold border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)]"
-            >
-              Capote
-            </button>
-            <button
-              type="button"
-              onClick={() => updateA(120)}
-              className="h-7 rounded text-[11px] font-mono font-semibold border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)]"
-            >
-              120-0
-            </button>
-          </div>
-        </div>
-
-        <div className="surface-subtle rounded-md p-2">
-          <div className="text-[11px] font-bold truncate mb-1.5" title={teamBName}>
-            Vitória: {teamBName}
-          </div>
-          <div className="grid grid-cols-3 gap-1">
-            <button
-              type="button"
-              onClick={() => updateB(65)}
-              className="h-7 rounded text-[11px] font-mono font-semibold border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)]"
-            >
-              Normal
-            </button>
-            <button
-              type="button"
-              onClick={() => updateB(95)}
-              className="h-7 rounded text-[11px] font-mono font-semibold border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)]"
-            >
-              Capote
-            </button>
-            <button
-              type="button"
-              onClick={() => updateB(120)}
-              className="h-7 rounded text-[11px] font-mono font-semibold border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)]"
-            >
-              0-120
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Ajuste manual de pontos */}
-      <div className="surface-subtle rounded-md p-2.5 space-y-2">
-        <div className="flex justify-between items-center text-[10px] font-mono uppercase tracking-wider text-[var(--text-muted)]">
-          <span>Ajuste Fino</span>
-          <span>Total: {total} pts</span>
-        </div>
-
-        <ScoreRow
-          label={teamAName}
-          value={a}
-          onChange={updateA}
-          max={total}
-          isWinner={aWins}
-          nearFinal={nearFinalA}
-        />
-        <ScoreRow
-          label={teamBName}
-          value={b}
-          onChange={updateB}
-          max={total}
-          isWinner={bWins}
-          nearFinal={nearFinalB}
-        />
-      </div>
-
-      <div className="flex items-center justify-between gap-3 pt-1">
-        <span
-          className={`text-xs font-medium truncate ${
-            tie ? "text-amber-600 dark:text-amber-400" : "text-[var(--text-secondary)]"
-          }`}
-        >
-          {tie
-            ? "Empate não permitido - ajusta os pontos"
-            : `Vencedor: ${aWins ? teamAName : teamBName}`}
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <span className="chip" style={{ color: meta.hue }}>{meta.label}</span>
+        <span className="text-[10px] font-mono uppercase tracking-wider text-[var(--text-muted)]">
+          {perPlayer ? `por pessoa · máx. ${SCORE_MAX}` : `por equipa · máx. ${SCORE_MAX}`}
+          {split && ` · total ${scoring.target}`}
+          {scoring.mode === "race" && ` · alvo ${scoring.target}`}
         </span>
-        <button
-          onClick={() => onSubmit(a, b)}
-          disabled={tie}
-          className="h-9 px-4 text-xs font-semibold rounded-md bg-[#1b6e44] hover:bg-[#155836] text-white disabled:opacity-40 shrink-0 transition"
-        >
-          Confirmar Resultado
+      </div>
+
+      <div className="space-y-2">
+        <ScoreRow ref={firstInput} label={teamAName} raw={a} total={resolved.a} members={sizeA}
+          perPlayer={perPlayer} max={split ? scoring.target : SCORE_MAX}
+          winner={resolved.winner === "a"} onChange={(v) => setSide("a", v)} />
+        <ScoreRow label={teamBName} raw={b} total={resolved.b} members={sizeB}
+          perPlayer={perPlayer} max={split ? scoring.target : SCORE_MAX}
+          winner={resolved.winner === "b"} onChange={(v) => setSide("b", v)} />
+      </div>
+
+      {split && (
+        <div className="flex items-center gap-2">
+          <div className="flex-1 h-1.5 rounded-full overflow-hidden bg-[var(--border-strong)]">
+            <div className="h-full transition-all duration-200"
+              style={{ width: `${scoring.target ? (resolved.a / scoring.target) * 100 : 0}%`, background: "var(--felt)" }} />
+          </div>
+          <span className="font-mono text-[10px] tabular-nums text-[var(--text-muted)] shrink-0">
+            {resolved.a + resolved.b}/{scoring.target}
+          </span>
+        </div>
+      )}
+
+      <div className="flex items-center justify-between gap-3 pt-0.5">
+        <span className="text-xs font-semibold leading-snug flex items-center gap-1.5 min-w-0"
+          style={{ color: resolved.error ? "var(--brass)" : resolved.winner === "draw" ? "var(--azure)" : "var(--felt)" }}>
+          {resolved.winner === "draw" && !resolved.error && <Handshake size={13} className="shrink-0" />}
+          <span className="truncate">{verdict}</span>
+        </span>
+        <button type="button" onClick={() => onSubmit(a, b)} disabled={!!resolved.error}
+          className="btn btn-go shrink-0" title="Ctrl+Enter">
+          <Check size={14} /> Confirmar
         </button>
       </div>
     </div>
   );
 }
 
-function ScoreRow({
-  label,
-  value,
-  onChange,
-  max,
-  isWinner,
-  nearFinal,
-}: {
-  label: string;
-  value: number;
-  onChange: (v: number) => void;
-  max: number;
-  isWinner: boolean;
-  nearFinal?: boolean;
-}) {
+interface RowProps {
+  label: string; raw: number; total: number; members: number;
+  perPlayer: boolean; max: number; winner: boolean; onChange: (v: number) => void;
+}
+
+const ScoreRow = ({ ref, ...p }: RowProps & { ref?: React.Ref<HTMLInputElement> }) => {
+  const { label, raw, total, members, perPlayer, max, winner, onChange } = p;
+  function onKey(e: React.KeyboardEvent<HTMLInputElement>) {
+    if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+      e.preventDefault();
+      onChange(raw + (e.shiftKey ? 10 : 1) * (e.key === "ArrowUp" ? 1 : -1));
+    }
+  }
   return (
-    <div
-      className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded border ${
-        isWinner
-          ? "bg-[#1b6e44]/10 border-[#1b6e44]/40"
-          : "bg-[var(--bg-surface)] border-[var(--border-subtle)]"
-      }`}
-    >
-      <div className="min-w-0 flex-1 flex items-center gap-1.5">
-        <span
-          className={`text-xs truncate ${
-            isWinner ? "font-bold text-[var(--text-primary)]" : "font-medium text-[var(--text-secondary)]"
-          }`}
-          title={label}
-        >
-          {label}
-        </span>
-        {nearFinal && (
-          <span className="text-[9px] font-mono uppercase px-1 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 font-bold shrink-0">
-            Match Point
+    <div className="rounded-lg border px-3 py-2.5 transition"
+      style={{
+        background: winner ? "color-mix(in oklab, var(--felt) 10%, var(--bg-surface))" : "var(--bg-surface)",
+        borderColor: winner ? "color-mix(in oklab, var(--felt) 42%, transparent)" : "var(--border-subtle)",
+      }}>
+      <div className="flex items-center justify-between gap-2 mb-2">
+        <span className="text-xs font-bold truncate" title={label}>{label}</span>
+        {perPlayer ? (
+          <span className="chip shrink-0" style={{ color: "var(--violet)" }}>
+            <Users size={9} /> {raw} × {members} = {total}
           </span>
+        ) : (
+          <span className="font-mono text-lg font-black tabular-nums shrink-0" style={{ color: winner ? "var(--felt)" : "var(--text-muted)" }}>{total}</span>
         )}
       </div>
-
-      <div className="flex items-center gap-1 shrink-0">
-        <button
-          type="button"
-          onClick={() => onChange(value - 10)}
-          disabled={value <= 0}
-          className="w-8 h-8 text-[11px] font-mono font-semibold rounded border border-[var(--border-subtle)] hover:bg-[var(--bg-hover)] disabled:opacity-30"
-        >
-          -10
-        </button>
-        <button
-          type="button"
-          onClick={() => onChange(value - 1)}
-          disabled={value <= 0}
-          className="w-7 h-8 text-[11px] font-mono font-semibold rounded border border-[var(--border-subtle)] hover:bg-[var(--bg-hover)] disabled:opacity-30"
-        >
-          -1
-        </button>
-        <input
-          type="number"
-          min={0}
-          max={max}
-          value={value}
-          onChange={(e) => onChange(Number(e.target.value) || 0)}
-          className="w-12 h-8 text-center text-sm font-mono font-bold rounded border border-[var(--border-strong)] bg-[var(--bg-canvas)] focus:outline-none"
-        />
-        <button
-          type="button"
-          onClick={() => onChange(value + 1)}
-          disabled={value >= max}
-          className="w-7 h-8 text-[11px] font-mono font-semibold rounded border border-[var(--border-subtle)] hover:bg-[var(--bg-hover)] disabled:opacity-30"
-        >
-          +1
-        </button>
-        <button
-          type="button"
-          onClick={() => onChange(value + 10)}
-          disabled={value >= max}
-          className="w-8 h-8 text-[11px] font-mono font-semibold rounded border border-[var(--border-subtle)] hover:bg-[var(--bg-hover)] disabled:opacity-30"
-        >
-          +10
-        </button>
+      <div className="flex items-center gap-1.5">
+        <div className="flex gap-1 shrink-0">
+          {STEPS.filter((s) => s < 0).map((s) => (
+            <button key={s} type="button" onClick={() => onChange(raw + s)} disabled={raw <= 0}
+              className="w-10 h-9 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] hover:bg-[var(--bg-hover)] font-mono text-[11px] font-bold disabled:opacity-25 transition"
+              aria-label={`${s} em ${label}`}>{s}</button>
+          ))}
+        </div>
+        <input ref={ref} type="number" inputMode="numeric" min={0} max={max} value={raw}
+          onChange={(e) => onChange(Number(e.target.value))} onKeyDown={onKey}
+          onFocus={(e) => e.currentTarget.select()}
+          className="flex-1 min-w-0 h-9 text-center text-base font-mono font-black rounded-md border border-[var(--border-strong)] bg-[var(--bg-canvas)] focus:outline-none focus:border-[var(--felt)] tabular-nums"
+          aria-label={`Marcador de ${label}`} />
+        <div className="flex gap-1 shrink-0">
+          {STEPS.filter((s) => s > 0).map((s) => (
+            <button key={s} type="button" onClick={() => onChange(raw + s)} disabled={raw >= max}
+              className="w-10 h-9 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] hover:bg-[var(--bg-hover)] font-mono text-[11px] font-bold disabled:opacity-25 transition"
+              aria-label={`+${s} em ${label}`}>+{s}</button>
+          ))}
+        </div>
       </div>
     </div>
   );
-}
+};

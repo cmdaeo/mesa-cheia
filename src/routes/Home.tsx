@@ -1,13 +1,15 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Plus,
   ArrowRight,
   Trash2,
-  Users,
-  Shuffle,
-  RefreshCw,
   QrCode,
+  ClipboardList,
+  Search,
+  Radio,
+  Trophy,
+  Users,
 } from "lucide-react";
 import { api, isDesktop } from "../lib/api";
 import type { Preset, Tournament } from "../lib/types";
@@ -15,284 +17,292 @@ import { toast } from "../lib/toast";
 import AppShell from "../components/AppShell";
 import { PRODUCT_NAME } from "../lib/branding";
 import { getMobileTournament } from "../lib/mobile";
+import { formatDate, modeMeta } from "../lib/domain";
 
-const MODE_LABELS: Record<string, string> = {
-  fixed_pairs: "Duplas Fixas",
-  random_once: "Duplas Sorteadas",
-  rotating: "Individual Rotativo",
+const STATUS_META: Record<string, { label: string; hue: string }> = {
+  registration: { label: "Inscrições", hue: "var(--brass)" },
+  running: { label: "Em curso", hue: "var(--felt)" },
+  finished: { label: "Concluído", hue: "var(--text-muted)" },
+  aborted: { label: "Cancelado", hue: "var(--clay)" },
 };
 
-const STATUS_META: Record<string, { label: string; dot: string; badge: string }> = {
-  registration: {
-    label: "Inscrições",
-    dot: "bg-amber-500",
-    badge: "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300",
-  },
-  running: {
-    label: "Em Curso",
-    dot: "bg-[#1b6e44] dark:bg-[#4ade80]",
-    badge: "border-[#1b6e44]/30 bg-[#1b6e44]/10 text-[#1b6e44] dark:text-[#4ade80]",
-  },
-  finished: {
-    label: "Concluído",
-    dot: "bg-stone-400",
-    badge: "border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[var(--text-secondary)]",
-  },
-  aborted: {
-    label: "Cancelado",
-    dot: "bg-stone-400",
-    badge: "border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[var(--text-muted)]",
-  },
-};
-
-function ModeIcon({ mode }: { mode: string }) {
-  if (mode === "random_once") return <Shuffle size={15} />;
-  if (mode === "rotating") return <RefreshCw size={15} />;
-  return <Users size={15} />;
-}
-
-function formatDate(ts: number) {
-  return new Date(ts * 1000).toLocaleDateString("pt-PT", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-  });
-}
+type SortKey = "recent" | "name" | "status";
 
 export default function Home() {
   const [presets, setPresets] = useState<Preset[]>([]);
   const [tournaments, setTournaments] = useState<Tournament[]>([]);
+  const [query, setQuery] = useState("");
+  const [modeFilter, setModeFilter] = useState("all");
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [sort, setSort] = useState<SortKey>("recent");
   const navigate = useNavigate();
 
   async function refresh() {
     try {
-      const [ps, ts] = await Promise.all([
-        api.listPresets(),
-        api.listTournaments(),
-      ]);
+      const [ps, ts] = await Promise.all([api.listPresets(), api.listTournaments()]);
       setPresets(ps);
       setTournaments(ts);
     } catch (e) {
-      toast.error(String(e));
+      toast.error(e instanceof Error ? e.message : String(e));
     }
   }
 
   useEffect(() => {
     refresh();
+    const id = window.setInterval(refresh, 8000);
+    return () => clearInterval(id);
   }, []);
+
+  const visible = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    let list = tournaments.filter((t) => {
+      if (modeFilter !== "all" && t.mode !== modeFilter) return false;
+      if (statusFilter !== "all" && t.status !== statusFilter) return false;
+      if (!q) return true;
+      return (
+        t.name.toLowerCase().includes(q) ||
+        modeMeta(t.mode).label.toLowerCase().includes(q)
+      );
+    });
+    list = [...list].sort((a, b) => {
+      if (sort === "name") return a.name.localeCompare(b.name, "pt");
+      if (sort === "status") return a.status.localeCompare(b.status) || b.created_at - a.created_at;
+      return b.created_at - a.created_at;
+    });
+    return list;
+  }, [tournaments, query, modeFilter, statusFilter, sort]);
+
+  const stats = useMemo(() => {
+    const running = tournaments.filter((t) => t.status === "running").length;
+    const registration = tournaments.filter((t) => t.status === "registration").length;
+    const finished = tournaments.filter((t) => t.status === "finished").length;
+    return { running, registration, finished, total: tournaments.length };
+  }, [tournaments]);
 
   if (!isDesktop && getMobileTournament() === null) {
     return (
-      <div className="min-h-screen flex items-center justify-center p-6">
-        <div className="surface-card rounded-lg p-8 max-w-sm w-full text-center">
-          <div className="w-12 h-12 rounded-lg surface-subtle flex items-center justify-center mx-auto mb-4 text-[var(--brand-wine)]">
-            <QrCode size={24} />
+      <div className="min-h-screen felt-field grain relative flex items-center justify-center p-6">
+        <div className="surface-overlay rounded-2xl p-8 max-w-sm w-full text-center animate-rise relative z-10">
+          <div
+            className="w-14 h-14 rounded-xl flex items-center justify-center mx-auto mb-4"
+            style={{ background: "color-mix(in oklab, var(--wine) 16%, transparent)", color: "var(--wine)" }}
+          >
+            <QrCode size={26} />
           </div>
-          <h1 className="text-lg font-bold mb-1">{PRODUCT_NAME}</h1>
+          <h1 className="text-xl font-black mb-1 tracking-tight">{PRODUCT_NAME}</h1>
           <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-            Lê o código QR apresentado no computador principal para acederes diretamente ao torneio em curso.
+            Lê o código QR apresentado no computador principal para entrares diretamente
+            no torneio em curso.
           </p>
         </div>
       </div>
     );
   }
 
-  function open(t: Tournament) {
-    navigate(
-      t.status === "registration"
-        ? `/registration/${t.id}`
-        : `/tournament/${t.id}`
-    );
-  }
+  const open = (t: Tournament) =>
+    navigate(t.status === "registration" ? `/registration/${t.id}` : `/tournament/${t.id}`);
 
   async function onDelete(t: Tournament) {
-    if (!window.confirm(`Apagar o torneio "${t.name}" permanentemente?`)) return;
+    if (
+      !window.confirm(
+        `Apagar "${t.name}" permanentemente?\n\nJogos, equipas e histórico serão removidos. Esta ação não pode ser desfeita.`
+      )
+    )
+      return;
+    const snapshot = tournaments;
+    setTournaments((list) => list.filter((x) => x.id !== t.id));
     try {
       await api.deleteTournament(t.id);
       toast.success("Torneio removido");
       refresh();
     } catch (e) {
-      toast.error(String(e));
+      setTournaments(snapshot);
+      toast.error(e instanceof Error ? e.message : String(e));
     }
   }
 
-  const running = tournaments.filter((t) => t.status === "running");
-  const registration = tournaments.filter((t) => t.status === "registration");
-  const finished = tournaments.filter(
-    (t) => t.status === "finished" || t.status === "aborted"
-  );
+  const running = tournaments.find((t) => t.status === "running");
 
   return (
     <AppShell>
-      {/* Topo Operacional */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-6 mb-6 border-b border-[var(--border-subtle)]">
-        <div>
-          <div className="text-[11px] font-mono uppercase tracking-widest text-[var(--text-muted)] mb-1">
-            Painel de Torneios
+      <section className="relative overflow-hidden rounded-2xl mesh-hero grain border border-[var(--border-subtle)] p-6 sm:p-8 mb-6">
+        <div className="relative z-10 flex flex-col lg:flex-row lg:items-end justify-between gap-6">
+          <div className="min-w-0">
+            <div className="text-[10px] font-mono uppercase tracking-[0.24em] text-[var(--text-muted)] mb-2">
+              Gestão de torneios presenciais
+            </div>
+            <h1 className="text-3xl sm:text-5xl font-black tracking-tighter leading-none mb-3">
+              {PRODUCT_NAME}
+            </h1>
+            <p className="text-sm text-[var(--text-secondary)] max-w-md leading-relaxed">
+              Sueca em duplas, futebol de eliminatória e ligas de pontos corridos -
+              mesas, resultados e ecrã grande, tudo na mesma rede.
+            </p>
+            <div className="flex flex-wrap gap-2 mt-4">
+              <Stat icon={<Radio size={12} />} label="Em curso" value={stats.running} hue="var(--felt)" />
+              <Stat icon={<Users size={12} />} label="Inscrições" value={stats.registration} hue="var(--brass)" />
+              <Stat icon={<Trophy size={12} />} label="Concluídos" value={stats.finished} hue="var(--azure)" />
+            </div>
           </div>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">
-            {PRODUCT_NAME}
-          </h1>
-        </div>
 
-        <div className="flex items-center gap-2">
-          {running.length > 0 && (
-            <button
-              onClick={() => open(running[0])}
-              className="h-10 px-4 rounded-md surface-card hover:bg-[var(--bg-subtle)] text-xs font-semibold flex items-center gap-2 transition"
-            >
-              <span className="w-2 h-2 rounded-full bg-[#1b6e44] dark:bg-[#4ade80]" />
-              <span>Abrir: {running[0].name}</span>
-              <ArrowRight size={14} />
-            </button>
-          )}
-          {isDesktop && (
-            <button
-              onClick={() => navigate("/new-tournament")}
-              className="h-10 px-4 rounded-md bg-[var(--brand-wine)] hover:opacity-90 text-white text-xs font-semibold flex items-center gap-2 transition"
-            >
-              <Plus size={16} />
-              <span>Novo Torneio</span>
-            </button>
-          )}
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {running && (
+              <button onClick={() => open(running)} className="btn btn-go h-10 px-4">
+                <span className="w-2 h-2 rounded-full bg-white animate-live" />
+                Abrir {running.name}
+                <ArrowRight size={14} />
+              </button>
+            )}
+            {isDesktop && (
+              <>
+                <button onClick={() => navigate("/audit")} className="btn h-10 px-4">
+                  <ClipboardList size={14} /> Auditoria
+                </button>
+                <button onClick={() => navigate("/new-tournament")} className="btn btn-wine h-10 px-4">
+                  <Plus size={16} /> Novo torneio
+                </button>
+              </>
+            )}
+          </div>
         </div>
+      </section>
+
+      <div className="flex flex-wrap items-center gap-2 mb-4">
+        <div className="relative flex-1 min-w-[200px]">
+          <Search
+            size={14}
+            className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)] pointer-events-none"
+          />
+          <input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Procurar torneio…"
+            className="field pl-9"
+          />
+        </div>
+        <select value={modeFilter} onChange={(e) => setModeFilter(e.target.value)} className="field w-auto">
+          <option value="all">Todos os formatos</option>
+          {[...new Set(tournaments.map((t) => t.mode))].map((m) => (
+            <option key={m} value={m}>
+              {modeMeta(m).label}
+            </option>
+          ))}
+        </select>
+        <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="field w-auto">
+          <option value="all">Todos os estados</option>
+          <option value="registration">Inscrições</option>
+          <option value="running">Em curso</option>
+          <option value="finished">Concluídos</option>
+        </select>
+        <select value={sort} onChange={(e) => setSort(e.target.value as SortKey)} className="field w-auto">
+          <option value="recent">Mais recentes</option>
+          <option value="name">Nome A-Z</option>
+          <option value="status">Por estado</option>
+        </select>
       </div>
 
-      {tournaments.length === 0 ? (
-        <div className="surface-card rounded-lg p-12 text-center">
-          <p className="text-sm font-semibold mb-1">Sem torneios registados</p>
-          <p className="text-xs text-[var(--text-secondary)] mb-5">
-            Cria uma nova sessão para inscrever jogadores ou duplas e sortear as mesas.
+      {visible.length === 0 ? (
+        <div className="surface-card rounded-xl p-14 text-center">
+          <p className="text-sm font-bold mb-1">
+            {tournaments.length === 0 ? "Sem torneios registados" : "Nada corresponde ao filtro"}
           </p>
-          {isDesktop && (
-            <button
-              onClick={() => navigate("/new-tournament")}
-              className="h-9 px-4 rounded-md bg-[var(--text-primary)] text-[var(--bg-surface)] text-xs font-semibold inline-flex items-center gap-2"
-            >
-              <Plus size={14} />
-              Criar Primeiro Torneio
+          <p className="text-xs text-[var(--text-secondary)] mb-5">
+            {tournaments.length === 0
+              ? "Cria a primeira sessão para inscrever equipas e sortear as mesas."
+              : "Ajusta a pesquisa ou limpa os filtros."}
+          </p>
+          {isDesktop && tournaments.length === 0 && (
+            <button onClick={() => navigate("/new-tournament")} className="btn btn-solid">
+              <Plus size={14} /> Criar primeiro torneio
             </button>
           )}
         </div>
       ) : (
-        <div className="space-y-8">
-          {running.length > 0 && (
-            <TournamentSection
-              title="Em Curso"
-              count={running.length}
-              items={running}
-              presets={presets}
-              onOpen={open}
-              onDelete={onDelete}
-            />
-          )}
-          {registration.length > 0 && (
-            <TournamentSection
-              title="Inscrições Abertas"
-              count={registration.length}
-              items={registration}
-              presets={presets}
-              onOpen={open}
-              onDelete={onDelete}
-            />
-          )}
-          {finished.length > 0 && (
-            <TournamentSection
-              title="Arquivo / Terminados"
-              count={finished.length}
-              items={finished}
-              presets={presets}
-              onOpen={open}
-              onDelete={onDelete}
-            />
-          )}
+        <div className="surface-card rounded-xl divide-y divide-[var(--border-subtle)] overflow-hidden">
+          {visible.map((t, i) => {
+            const meta = modeMeta(t.mode);
+            const st = STATUS_META[t.status] ?? STATUS_META.finished;
+            const preset = presets.find((p) => p.id === t.preset_id);
+            return (
+              <div
+                key={t.id}
+                className="flex items-center gap-3 px-4 py-3 hover:bg-[var(--bg-subtle)] transition animate-rise"
+                style={{ animationDelay: `${Math.min(i, 8) * 28}ms` }}
+              >
+                <button onClick={() => open(t)} className="flex-1 flex items-center gap-3.5 text-left min-w-0">
+                  <div
+                    className="w-10 h-10 rounded-lg flex items-center justify-center text-base shrink-0"
+                    style={{
+                      background: `color-mix(in oklab, ${meta.hue} 14%, transparent)`,
+                      border: `1px solid color-mix(in oklab, ${meta.hue} 30%, transparent)`,
+                    }}
+                  >
+                    {meta.glyph}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-sm font-bold truncate">{t.name}</span>
+                      <span className="chip" style={{ color: st.hue }}>
+                        {t.status === "running" && (
+                          <span className="w-1.5 h-1.5 rounded-full bg-current animate-live" />
+                        )}
+                        {st.label}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-[var(--text-muted)] font-mono mt-0.5 truncate">
+                      {preset?.name ?? meta.label} · {formatDate(t.created_at)}
+                    </div>
+                  </div>
+                </button>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button onClick={() => open(t)} className="btn h-8 px-2.5">
+                    Abrir <ArrowRight size={13} />
+                  </button>
+                  {isDesktop && (
+                    <button
+                      onClick={() => onDelete(t)}
+                      className="w-8 h-8 rounded-md flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--clay)] hover:bg-[color-mix(in_oklab,var(--clay)_12%,transparent)] transition"
+                      title="Apagar torneio"
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
         </div>
       )}
     </AppShell>
   );
 }
 
-function TournamentSection({
-  title,
-  count,
-  items,
-  presets,
-  onOpen,
-  onDelete,
+function Stat({
+  icon,
+  label,
+  value,
+  hue,
 }: {
-  title: string;
-  count: number;
-  items: Tournament[];
-  presets: Preset[];
-  onOpen: (t: Tournament) => void;
-  onDelete: (t: Tournament) => void;
+  icon: React.ReactNode;
+  label: string;
+  value: number;
+  hue: string;
 }) {
   return (
-    <section>
-      <div className="flex items-center justify-between mb-2.5">
-        <h2 className="text-xs font-mono uppercase tracking-wider text-[var(--text-secondary)] font-semibold">
-          {title}
-        </h2>
-        <span className="text-xs font-mono text-[var(--text-muted)]">
-          {count}
-        </span>
-      </div>
-
-      <div className="surface-card rounded-lg divide-y divide-[var(--border-subtle)] overflow-hidden">
-        {items.map((t) => {
-          const status = STATUS_META[t.status] ?? STATUS_META.finished;
-          const preset = presets.find((p) => p.id === t.preset_id);
-          return (
-            <div
-              key={t.id}
-              className="flex items-center justify-between gap-4 px-4 py-3 hover:bg-[var(--bg-subtle)]/50 transition"
-            >
-              <button
-                onClick={() => onOpen(t)}
-                className="flex-1 flex items-center gap-3.5 text-left min-w-0"
-              >
-                <div className="w-8 h-8 rounded-md surface-subtle flex items-center justify-center text-[var(--text-secondary)] shrink-0">
-                  <ModeIcon mode={t.mode} />
-                </div>
-
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2.5">
-                    <span className="text-sm font-semibold truncate">
-                      {t.name}
-                    </span>
-                    <span
-                      className={`text-[10px] font-mono uppercase px-2 py-0.5 rounded border ${status.badge} shrink-0`}
-                    >
-                      {status.label}
-                    </span>
-                  </div>
-                  <div className="text-xs text-[var(--text-muted)] font-mono mt-0.5">
-                    {preset?.name ?? MODE_LABELS[t.mode] ?? t.mode} ·{" "}
-                    {formatDate(t.created_at)}
-                  </div>
-                </div>
-              </button>
-
-              <div className="flex items-center gap-1 shrink-0">
-                <button
-                  onClick={() => onOpen(t)}
-                  className="h-8 px-3 rounded text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition flex items-center gap-1"
-                >
-                  <span>Abrir</span>
-                  <ArrowRight size={13} />
-                </button>
-                <button
-                  onClick={() => onDelete(t)}
-                  className="w-8 h-8 rounded flex items-center justify-center text-[var(--text-muted)] hover:text-red-600 hover:bg-red-500/10 transition"
-                  title="Apagar torneio"
-                >
-                  <Trash2 size={14} />
-                </button>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-    </section>
+    <div
+      className="flex items-center gap-2 px-3 py-1.5 rounded-lg"
+      style={{
+        background: `color-mix(in oklab, ${hue} 12%, var(--bg-surface))`,
+        border: `1px solid color-mix(in oklab, ${hue} 26%, transparent)`,
+      }}
+    >
+      <span style={{ color: hue }}>{icon}</span>
+      <span className="font-mono text-lg font-black tabular-nums" style={{ color: hue }}>
+        {value}
+      </span>
+      <span className="text-[10px] font-mono uppercase tracking-wider text-[var(--text-secondary)]">
+        {label}
+      </span>
+    </div>
   );
 }

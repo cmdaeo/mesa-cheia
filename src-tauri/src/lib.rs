@@ -3,7 +3,11 @@ mod commands;
 mod db;
 mod engine;
 mod presets;
+mod scoring;
 mod server;
+
+#[cfg(test)]
+mod tests;
 
 use db::AppDb;
 use server::RunningServer;
@@ -20,43 +24,28 @@ pub struct AppRuntime {
 }
 
 fn resolve_data_dir() -> Result<PathBuf, std::io::Error> {
-    let base = std::env::var_os("APPDATA")
-        .map(PathBuf::from)
+    let base = std::env::var_os("APPDATA").map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
         .unwrap_or_else(|| PathBuf::from("."));
-    let app_dir = base.join(branding::APP_DATA_FOLDER);
-    let backups = app_dir.join("backups");
-    fs::create_dir_all(&backups)?;
-    Ok(app_dir)
+    let dir = base.join(branding::APP_DATA_FOLDER);
+    fs::create_dir_all(dir.join("backups"))?;
+    Ok(dir)
 }
 
 pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.set_title(branding::PRODUCT_NAME);
-            }
-
+            if let Some(w) = app.get_webview_window("main") { let _ = w.set_title(branding::PRODUCT_NAME); }
             let data_dir = resolve_data_dir()?;
             let db_path = data_dir.join("data.sqlite3");
             let app_db = AppDb::init(&db_path).map_err(|e| e.to_string())?;
-
             app.manage(app_db.clone());
             app.manage(commands::DataDir(data_dir.clone()));
-
-            let remote = Arc::new(AppRuntime {
-                db: app_db,
-                data_dir: data_dir.clone(),
-                remote: AsyncMutex::new(None),
-            });
-            app.manage(remote);
-
-            let backup_dir = data_dir.join("backups");
-            let db_path_clone = db_path.clone();
-            tauri::async_runtime::spawn(async move {
-                db::backup::run(db_path_clone, backup_dir).await;
-            });
-
+            app.manage(Arc::new(AppRuntime { db: app_db, data_dir: data_dir.clone(), remote: AsyncMutex::new(None) }));
+            let backups = data_dir.join("backups");
+            let path = db_path.clone();
+            tauri::async_runtime::spawn(async move { db::backup::run(path, backups).await; });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -65,39 +54,42 @@ pub fn run() {
             commands::get_tournament,
             commands::list_tournaments,
             commands::delete_tournament,
+            commands::plan_tournament_update,
+            commands::update_tournament,
             commands::add_player,
-            commands::add_team_pair,
-            commands::revert_result,
             commands::list_players,
+            commands::remove_player,
+            commands::add_team,
+            commands::add_team_pair,
+            commands::update_team,
+            commands::list_teams,
+            commands::remove_team,
             commands::start_tournament,
-            commands::register_result,
             commands::next_round,
             commands::list_matches,
-            commands::list_teams,
+            commands::register_result,
+            commands::revert_result,
             commands::assign_table,
             commands::unassign_table,
             commands::start_match,
+            commands::restart_tournament,
+            commands::export_tournament_csv,
+            commands::export_tournament_json,
+            commands::manual_backup,
+            commands::list_audit_log,
             commands::start_remote_server,
             commands::stop_remote_server,
             commands::get_remote_info,
             commands::set_admin_password,
             commands::has_admin_password,
-            commands::restart_tournament,
-            commands::remove_team,
-            commands::remove_player,
         ])
         .build(tauri::generate_context!())
         .expect("erro ao construir Mesa Cheia");
 
-    app.run(|app_handle, event| {
-        // Fecho gracioso: força o WAL a ser aplicado ao ficheiro principal.
-        // Previne que a app feche com WAL grande (recupera no arranque, mas mais limpo assim).
+    app.run(|handle, event| {
         if let tauri::RunEvent::ExitRequested { .. } = event {
-            if let Some(db) = app_handle.try_state::<AppDb>() {
-                if let Ok(conn) = db.conn.lock() {
-                    db::checkpoint(&conn);
-                    eprintln!("[db] WAL checkpointed on exit");
-                }
+            if let Some(db) = handle.try_state::<AppDb>() {
+                if let Ok(conn) = db.conn.lock() { db::checkpoint(&conn); }
             }
         }
     });

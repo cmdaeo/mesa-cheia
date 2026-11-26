@@ -1,0 +1,1082 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate, useParams } from "react-router-dom";
+import {
+  Settings2, Users, ShieldAlert, Search, Plus, Trash2, Pencil, X, Check,
+  ClipboardPaste, Minus, Save, RotateCcw, AlertTriangle, Undo2, Sparkles,
+  ArrowLeft, ArrowRight, Zap, Loader2, Target,
+} from "lucide-react";
+import { api } from "../lib/api";
+import {
+  getTournamentConfig,
+  type GameMode, type Match, type Player, type ResetLevel, type ScoringConfig,
+  type TeamWithPlayers, type Tournament, type TournamentPatch, type UpdatePlan,
+} from "../lib/types";
+import {
+  formatDate, formatShape, gamesPlayed, isClosed, isIndividual, modeMeta,
+  sizeBounds, teamLabel, TOURNAMENT_STATUS,
+} from "../lib/domain";
+import {
+  defaultScoring, describeScoringPatch, normalizeScoring, rulerChanged,
+  rulerLabel, scoringError, scoringPatch, victoryLabel,
+} from "../lib/scoring";
+import AppShell from "../components/AppShell";
+import ModePicker from "../components/ModePicker";
+import FormatSimulator from "../components/FormatSimulator";
+import ScoringPanel from "../components/ScoringPanel";
+import { toast } from "../lib/toast";
+import { useAuth } from "../lib/auth";
+
+type SortKey = "seed" | "name" | "wins" | "games" | "members";
+type FilterKey = "all" | "complete" | "short" | "named";
+interface ViewPrefs { q: string; sort: SortKey; filter: FilterKey }
+
+const prefsKey = (tid: number) => `mc.manage.view.${tid}`;
+const loadPrefs = (tid: number): ViewPrefs => {
+  try {
+    const raw = localStorage.getItem(prefsKey(tid));
+    if (raw) return { q: "", sort: "seed", filter: "all", ...(JSON.parse(raw) as Partial<ViewPrefs>) };
+  } catch { /* ignora */ }
+  return { q: "", sort: "seed", filter: "all" };
+};
+
+const ATTN_CSS = `
+@keyframes mcAttn {
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in oklab, var(--brass) 62%, transparent); }
+  70% { box-shadow: 0 0 0 9px transparent; }
+}
+.mc-attn { animation: mcAttn 1.9s ease-out infinite; }
+@keyframes mcBar { from { opacity: 0; transform: translateY(-10px); } to { opacity: 1; transform: none; } }
+.mc-bar { animation: mcBar 240ms cubic-bezier(.16,1,.3,1) both; }
+@keyframes mcGate { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+.mc-gate { animation: mcGate 200ms cubic-bezier(.16,1,.3,1) both; }
+`;
+
+const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+export default function Manage() {
+  const { id } = useParams();
+  const tid = Number(id);
+  const navigate = useNavigate();
+  const { isAdmin } = useAuth();
+
+  const [t, setT] = useState<Tournament | null>(null);
+  const [teams, setTeams] = useState<TeamWithPlayers[]>([]);
+  const [players, setPlayers] = useState<Player[]>([]);
+  const [matches, setMatches] = useState<Match[]>([]);
+  const [missing, setMissing] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+
+  const [name, setName] = useState("");
+  const [mode, setMode] = useState<GameMode>("fixed_pairs");
+  const [size, setSize] = useState(2);
+  const [scoring, setScoring] = useState<ScoringConfig>(defaultScoring("fixed_pairs"));
+  const [forecast, setForecast] = useState(8);
+
+  const [plan, setPlan] = useState<UpdatePlan | null>(null);
+  const [planError, setPlanError] = useState<string | null>(null);
+  const [planLoading, setPlanLoading] = useState(false);
+
+  const [prefs, setPrefs] = useState<ViewPrefs>(() => loadPrefs(Number.isFinite(tid) ? tid : 0));
+  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [memberDraft, setMemberDraft] = useState<string[]>(["", ""]);
+  const [teamName, setTeamName] = useState("");
+  const [soloName, setSoloName] = useState("");
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const [bulk, setBulk] = useState("");
+  const [drawer, setDrawer] = useState<TeamWithPlayers | null>(null);
+  const [confirm, setConfirm] = useState<{
+    title: string; body: string[]; danger?: boolean; label?: string; run: () => Promise<void>;
+  } | null>(null);
+
+  const firstField = useRef<HTMLInputElement>(null);
+  const railRef = useRef<HTMLDivElement>(null);
+
+  /** Memoizado: sem isto o objeto é novo a cada render e o efeito do plano entra em loop. */
+  const cfg = useMemo(() => getTournamentConfig(t), [t]);
+  const liveSize = cfg.team_size;
+  const liveScoring = cfg.scoring;
+  const liveMode = (t?.mode ?? mode) as GameMode;
+  const meta = modeMeta(mode);
+  const liveMeta = modeMeta(liveMode);
+  const draftIndividual = isIndividual(mode);
+  const formIndividual = isIndividual(liveMode);
+
+  const refresh = useCallback(async () => {
+    try {
+      const [tt, ts, ps, ms] = await Promise.all([
+        api.getTournament(tid), api.listTeams(tid), api.listPlayers(tid), api.listMatches(tid),
+      ]);
+      setT(tt); setTeams(ts); setPlayers(ps); setMatches(ms); setMissing(false);
+      const c = getTournamentConfig(tt);
+      setName(tt.name); setMode(tt.mode); setSize(c.team_size);
+      setScoring(normalizeScoring(c.scoring, tt.mode));
+      setForecast(isIndividual(tt.mode) ? Math.max(c.team_size * 2, ps.length) : Math.max(2, ts.length));
+    } catch (e) {
+      const m = errText(e);
+      if (m.includes("404") || m.toLowerCase().includes("não encontrado")) setMissing(true);
+      else toast.error(m);
+    } finally { setLoading(false); }
+  }, [tid]);
+
+  useEffect(() => {
+    if (!Number.isFinite(tid) || tid <= 0) { setMissing(true); setLoading(false); return; }
+    refresh();
+  }, [tid, refresh]);
+
+  useEffect(() => {
+    if (Number.isFinite(tid)) localStorage.setItem(prefsKey(tid), JSON.stringify(prefs));
+  }, [tid, prefs]);
+
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) { if (e.key === "Escape") { setDrawer(null); setConfirm(null); } }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const sPatch = useMemo(() => scoringPatch(scoring, liveScoring), [scoring, liveScoring]);
+  const patch: TournamentPatch = useMemo(() => {
+    const p: TournamentPatch = {};
+    if (t && name.trim() && name.trim() !== t.name) p.name = name.trim();
+    if (t && mode !== t.mode) p.mode = mode;
+    if (t && size !== liveSize) p.team_size = size;
+    if (t && sPatch) p.scoring = sPatch;
+    return p;
+  }, [t, name, mode, size, liveSize, sPatch]);
+
+  const dirty = Object.keys(patch).length > 0;
+  const localError = scoringError(scoring, mode);
+  const patchKey = JSON.stringify(patch);
+
+  useEffect(() => {
+    if (!t) return;
+    if (!dirty) { setPlan(null); setPlanError(null); setPlanLoading(false); return; }
+    if (localError) { setPlan(null); setPlanError(localError); setPlanLoading(false); return; }
+    let alive = true;
+    setPlanLoading(true);
+    const h = window.setTimeout(async () => {
+      try {
+        const p = await api.planTournamentUpdate(tid, JSON.parse(patchKey) as TournamentPatch);
+        if (alive) { setPlan(p); setPlanError(null); }
+      } catch (e) {
+        if (alive) { setPlan(null); setPlanError(errText(e)); }
+      } finally { if (alive) setPlanLoading(false); }
+    }, 240);
+    return () => { alive = false; clearTimeout(h); };
+  }, [tid, patchKey, dirty, localError, t]);
+
+  const shapeChanged = formIndividual !== draftIndividual;
+  const sizeChanged = size !== liveSize;
+  const rulerPending = rulerChanged(scoring, liveScoring);
+  const needsApply = shapeChanged || (!formIndividual && sizeChanged) || rulerPending;
+  const fieldCount = shapeChanged ? liveSize : size;
+
+  useEffect(() => {
+    setMemberDraft((prev) => Array.from({ length: fieldCount }, (_, i) => prev[i] ?? ""));
+  }, [fieldCount]);
+
+  const running = t?.status === "running";
+  const lockedNow = running && isClosed(liveMode) && !formIndividual;
+  const applyUnlocks = dirty && !!plan && plan.reset !== "none";
+  const rosterLocked = lockedNow && !applyUnlocks;
+  const attention = dirty && !planError && (needsApply || rosterLocked || applyUnlocks);
+  const resetLevel: ResetLevel = plan?.reset === "roster" ? "roster" : "matches";
+  const shape = formatShape(mode, forecast, size, scoring.target_wins);
+  const rosterCount = formIndividual ? players.length : teams.length;
+
+  const loosePlayers = useMemo(() => {
+    const inTeam = new Set(teams.flatMap((x) => x.members.map((m) => m.player_id)));
+    return players.filter((p) => !inTeam.has(p.id));
+  }, [players, teams]);
+
+  const visibleTeams = useMemo(() => {
+    const q = prefs.q.trim().toLowerCase();
+    const list = teams.filter((x) => {
+      if (prefs.filter === "complete" && x.members.length !== liveSize) return false;
+      if (prefs.filter === "short" && x.members.length >= liveSize) return false;
+      if (prefs.filter === "named" && !x.team.name) return false;
+      if (!q) return true;
+      return teamLabel(x).toLowerCase().includes(q) || x.members.some((m) => m.name.toLowerCase().includes(q));
+    });
+    return [...list].sort((a, b) => {
+      switch (prefs.sort) {
+        case "name": return teamLabel(a).localeCompare(teamLabel(b), "pt");
+        case "wins": return b.team.wins - a.team.wins;
+        case "games": return gamesPlayed(b.team) - gamesPlayed(a.team);
+        case "members": return b.members.length - a.members.length;
+        default: return a.team.id - b.team.id;
+      }
+    });
+  }, [teams, prefs, liveSize]);
+
+  const visiblePlayers = useMemo(() => {
+    const q = prefs.q.trim().toLowerCase();
+    const src = formIndividual ? players : loosePlayers;
+    const list = q ? src.filter((p) => p.name.toLowerCase().includes(q)) : src;
+    return [...list].sort((a, b) =>
+      prefs.sort === "name" ? a.name.localeCompare(b.name, "pt")
+        : prefs.sort === "wins" ? b.wins - a.wins : a.id - b.id);
+  }, [players, loosePlayers, formIndividual, prefs]);
+
+  async function guard(fn: () => Promise<unknown>, ok?: string) {
+    setBusy(true);
+    try { await fn(); if (ok) toast.success(ok); await refresh(); }
+    catch (e) { toast.error(errText(e)); }
+    finally { setBusy(false); }
+  }
+
+  async function runApply(level: ResetLevel, after?: () => Promise<unknown>, okMsg?: string) {
+    setBusy(true);
+    try {
+      await api.updateTournament(tid, patch, level);
+      await refresh();
+      if (after) { await after(); await refresh(); }
+      toast.success(okMsg ?? "Definições guardadas");
+    } catch (e) { toast.error(errText(e)); await refresh(); }
+    finally { setBusy(false); }
+  }
+
+  async function apply(after?: () => Promise<unknown>, okMsg?: string) {
+    if (!dirty) { if (after) await guard(after, okMsg); return; }
+    if (planError) { toast.error(planError); return; }
+    if (!plan) { toast.info("A calcular o impacto da alteração…"); return; }
+    if (plan.reset !== "none") {
+      setConfirm({
+        title: plan.reset === "roster" ? "Aplicar e dissolver equipas" : "Aplicar e reiniciar jogos",
+        body: [
+          ...plan.reasons,
+          ...(after ? ["Depois de aplicar, o registo que preencheste é inscrito automaticamente."] : []),
+        ],
+        danger: plan.reset === "roster",
+        label: after ? "Aplicar e inscrever" : "Aplicar",
+        run: () => runApply(plan.reset, after, okMsg),
+      });
+      return;
+    }
+    await runApply("none", after, okMsg);
+  }
+
+  function revertDraft() {
+    if (!t) return;
+    const c = getTournamentConfig(t);
+    setName(t.name); setMode(t.mode); setSize(c.team_size);
+    setScoring(normalizeScoring(c.scoring, t.mode));
+    setPlan(null); setPlanError(null);
+  }
+
+  async function submitRoster(e: React.FormEvent) {
+    e.preventDefault();
+    if (shapeChanged || rulerPending) { await apply(); return; }
+    if (formIndividual) {
+      const n = soloName.trim();
+      if (!n) return;
+      await guard(async () => { await api.addPlayer(tid, n); setSoloName(""); firstField.current?.focus(); });
+      return;
+    }
+    const names = memberDraft.map((x) => x.trim());
+    if (names.length !== size || names.some((x) => !x)) {
+      toast.error(`Preenche os ${size} nomes da equipa`); return;
+    }
+    const label = teamName.trim() || null;
+    const clear = () => {
+      setMemberDraft(Array.from({ length: size }, () => ""));
+      setTeamName(""); firstField.current?.focus();
+    };
+    if (needsApply) {
+      await apply(async () => { await api.addTeam(tid, names, label); },
+        `Alterações aplicadas e equipa de ${size} inscrita`);
+      clear(); return;
+    }
+    await guard(async () => { await api.addTeam(tid, names, label); clear(); }, "Equipa inscrita");
+  }
+
+  async function importBulk() {
+    const lines = bulk.split("\n").map((l) => l.trim()).filter(Boolean);
+    if (!lines.length) return;
+    const job = async () => {
+      let ok = 0, skipped = 0;
+      for (const line of lines) {
+        if (draftIndividual) { await api.addPlayer(tid, line); ok++; continue; }
+        let label: string | null = null, body = line;
+        if (line.includes("|")) { const [l, r] = line.split("|"); label = l.trim() || null; body = r; }
+        const names = body.split(/[&,;\t]/).map((x) => x.trim()).filter(Boolean);
+        if (names.length !== size) { skipped++; continue; }
+        await api.addTeam(tid, names, label); ok++;
+      }
+      setBulk(""); setBulkOpen(false);
+      toast.success(`${ok} registo(s)${skipped ? ` · ${skipped} linha(s) ignorada(s)` : ""}`);
+    };
+    if (needsApply) { await apply(job, "Alterações aplicadas e lista importada"); return; }
+    setBusy(true);
+    try { await job(); await refresh(); }
+    catch (e) { await refresh(); toast.error(errText(e)); }
+    finally { setBusy(false); }
+  }
+
+  async function removeTeam(x: TeamWithPlayers) {
+    const label = teamLabel(x), names = x.members.map((m) => m.name), saved = x.team.name;
+    setTeams((l) => l.filter((y) => y.team.id !== x.team.id));
+    try {
+      await api.removeTeam(x.team.id);
+      toast.undo(`"${label}" removida`, async () => {
+        try { await api.addTeam(tid, names, saved); await refresh(); toast.success("Equipa reposta"); }
+        catch (e) { toast.error(errText(e)); }
+      });
+      await refresh();
+    } catch (e) { await refresh(); toast.error(errText(e)); }
+  }
+
+  async function removeSolo(p: Player) {
+    setPlayers((l) => l.filter((y) => y.id !== p.id));
+    try {
+      await api.removePlayer(p.id);
+      toast.undo(`"${p.name}" removido`, async () => {
+        try { await api.addPlayer(tid, p.name); await refresh(); }
+        catch (e) { toast.error(errText(e)); }
+      });
+      await refresh();
+    } catch (e) { await refresh(); toast.error(errText(e)); }
+  }
+
+  function bulkRemove() {
+    const ids = [...selected];
+    const snapshot = teams.filter((x) => ids.includes(x.team.id));
+    setConfirm({
+      title: `Remover ${ids.length} equipa(s)?`,
+      body: ["Os jogos dessas equipas são apagados.", "Podes desfazer logo a seguir pelo aviso."],
+      danger: true,
+      run: async () => {
+        setTeams((l) => l.filter((x) => !ids.includes(x.team.id)));
+        setSelected(new Set());
+        for (const id of ids) {
+          try { await api.removeTeam(id); }
+          catch (e) { toast.error(errText(e)); break; }
+        }
+        await refresh();
+        toast.undo(`${ids.length} equipa(s) removida(s)`, async () => {
+          for (const x of snapshot) {
+            try { await api.addTeam(tid, x.members.map((m) => m.name), x.team.name); } catch { /* já reposta */ }
+          }
+          await refresh();
+        });
+      },
+    });
+  }
+
+  function softReset() {
+    const body = [
+      `${matches.length} jogo(s) apagado(s). As estatísticas voltam a zero.`,
+      "O torneio volta a «Inscrições».",
+    ];
+    if (dirty) {
+      body.push("As alterações por aplicar são gravadas ao mesmo tempo:");
+      body.push(...(plan?.reasons.length ? plan.reasons : [describePatch()]));
+    } else {
+      body.push("As equipas inscritas mantêm-se.");
+    }
+    setConfirm({
+      title: dirty ? "Reiniciar jogos e aplicar alterações" : "Reiniciar jogos, manter equipas",
+      body, danger: dirty && resetLevel === "roster",
+      label: dirty ? "Reiniciar e aplicar" : "Reiniciar",
+      run: async () => {
+        if (dirty) await api.updateTournament(tid, patch, resetLevel);
+        else await api.restartTournament(tid, false);
+        toast.success(dirty ? "Jogos reiniciados e alterações aplicadas" : "Jogos reiniciados");
+        await refresh();
+      },
+    });
+  }
+
+  function dissolve() {
+    setConfirm({
+      title: dirty ? "Dissolver equipas e aplicar alterações" : "Dissolver equipas",
+      body: [
+        "Todas as equipas e jogos são apagados.",
+        `As ${players.length} pessoas ficam inscritas para voltares a formar equipas.`,
+        ...(dirty ? ["As alterações por aplicar são gravadas ao mesmo tempo:", describePatch()] : []),
+      ],
+      danger: true, label: dirty ? "Dissolver e aplicar" : "Dissolver",
+      run: async () => {
+        await api.updateTournament(tid, dirty ? patch : {}, "roster");
+        toast.success("Plantel dissolvido"); await refresh();
+      },
+    });
+  }
+
+  function destroy() {
+    setConfirm({
+      title: `Apagar "${t?.name}"?`,
+      body: ["Torneio, equipas, pessoas e histórico desaparecem.", "Esta ação não pode ser desfeita."],
+      danger: true, label: "Apagar",
+      run: async () => { await api.deleteTournament(tid); toast.success("Torneio apagado"); navigate("/"); },
+    });
+  }
+
+  function describePatch() {
+    const bits: string[] = [];
+    if (patch.name !== undefined) bits.push(`nome → "${patch.name}"`);
+    if (patch.mode !== undefined) bits.push(`formato → ${modeMeta(patch.mode).label}`);
+    if (patch.team_size !== undefined) bits.push(`equipas de ${patch.team_size}`);
+    if (patch.scoring) bits.push(...describeScoringPatch(patch.scoring));
+    return bits.join(" · ") || "alterações pendentes";
+  }
+
+  const scrollToRail = () => railRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+
+  if (missing) {
+    return (
+      <AppShell title="Torneio não encontrado" showBack>
+        <div className="text-center py-16">
+          <p className="text-[var(--text-secondary)] mb-4">Este torneio já não existe.</p>
+          <button onClick={() => navigate("/")} className="btn btn-solid">Ir para o início</button>
+        </div>
+      </AppShell>
+    );
+  }
+
+  const st = TOURNAMENT_STATUS[t?.status ?? "registration"] ?? TOURNAMENT_STATUS.registration;
+  const submitLabel = shapeChanged ? `Aplicar ${meta.label}`
+    : rulerPending ? "Aplicar pontuação"
+    : needsApply ? `Aplicar ${size}v${size} e inscrever`
+    : formIndividual ? "Inscrever"
+    : `Inscrever equipa de ${liveSize}`;
+
+  return (
+    <AppShell wide
+      title={t ? `Gestão · ${t.name}` : "Gestão"}
+      subtitle={t ? `${liveMeta.label} · ${rulerLabel(liveScoring)} · ${teams.length} equipa(s)` : "…"}
+      showBack backTo={`/tournament/${tid}`}
+      actions={
+        <div className="flex items-center gap-1.5">
+          <span className="chip hidden sm:inline-flex" style={{ color: st.hue }}>{st.label}</span>
+          <button onClick={() => navigate(`/tournament/${tid}`)} className="btn"><ArrowLeft size={14} /> Torneio</button>
+        </div>
+      }
+    >
+      <style>{ATTN_CSS}</style>
+
+      {!isAdmin && (
+        <div className="surface-card rounded-xl p-4 mb-4 text-xs" style={{ borderColor: "var(--brass)" }}>
+          Estás em modo leitura. Entra como operador no computador principal para editar.
+        </div>
+      )}
+
+      {dirty && (
+        <div className="mc-bar sticky top-[62px] z-30 mb-4 rounded-xl px-3.5 py-2.5 flex items-center gap-3 flex-wrap backdrop-blur-xl"
+          style={{
+            background: "color-mix(in oklab, var(--brass) 14%, var(--bg-surface))",
+            border: `1px solid ${planError ? "var(--clay)" : "color-mix(in oklab, var(--brass) 48%, transparent)"}`,
+            boxShadow: "0 12px 30px -18px rgba(0,0,0,.6)",
+          }}>
+          <span className="w-7 h-7 rounded-lg grid place-items-center shrink-0"
+            style={{ background: "color-mix(in oklab, var(--brass) 22%, transparent)", color: planError ? "var(--clay)" : "var(--brass)" }}>
+            {planError ? <AlertTriangle size={14} /> : planLoading ? <Loader2 size={14} className="animate-spin" /> : <Zap size={14} />}
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="text-xs font-bold leading-tight">
+              {planError ? "Esta combinação não é válida" : `${Object.keys(patch).length} alteração(ões) por aplicar`}
+              {attention && !planError && <span className="ml-2 chip" style={{ color: "var(--brass)" }}>a bloquear inscrições</span>}
+            </div>
+            <div className="text-[11px] text-[var(--text-secondary)] truncate">{planError ?? describePatch()}</div>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button onClick={scrollToRail} className="btn h-8 px-2.5 xl:hidden">Impacto</button>
+            <button onClick={revertDraft} disabled={busy} className="btn h-8"><Undo2 size={12} /> Repor</button>
+            <button onClick={() => apply()} disabled={!isAdmin || busy || !!planError || !plan}
+              className={`btn btn-go h-8 ${attention ? "mc-attn" : ""}`}
+              style={attention ? { borderColor: "var(--brass)", background: "var(--brass)", color: "#fff" } : undefined}>
+              {busy ? <Loader2 size={12} className="animate-spin" /> : <Save size={12} />}
+              {planLoading ? "A calcular…" : plan?.reset && plan.reset !== "none" ? "Aplicar e reiniciar" : "Aplicar"}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {loading ? (
+        <div className="surface-card rounded-xl p-14 text-center text-xs font-mono text-[var(--text-muted)] flex items-center justify-center gap-2">
+          <Loader2 size={14} className="animate-spin" /> A carregar gestão…
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 xl:grid-cols-[1fr_352px] gap-5 items-start">
+          <div className="space-y-5 min-w-0">
+            <section className="surface-card rounded-xl overflow-hidden">
+              <SectionHead icon={<Settings2 size={14} />} title="Identidade" hint={`Criado a ${t ? formatDate(t.created_at) : "…"}`} hue="var(--azure)" />
+              <div className="p-4">
+                <label className="text-[10px] font-mono uppercase tracking-wider text-[var(--text-muted)] block mb-1.5">Nome do torneio</label>
+                <input value={name} onChange={(e) => setName(e.target.value)} disabled={!isAdmin}
+                  className="field h-12 text-base font-bold" placeholder="Ex.: Taça do Balcão" />
+                <p className="text-[11px] text-[var(--text-muted)] mt-2">Mudar o nome nunca exige reiniciar nada.</p>
+              </div>
+            </section>
+
+            <section className="surface-card rounded-xl overflow-hidden">
+              <SectionHead icon={<Sparkles size={14} />} title="Formato de jogo" hint="Podes mudar a qualquer momento" hue={meta.hue} />
+              <div className="p-4 space-y-5">
+                <ModePicker
+                  value={mode} teamSize={size} participants={forecast} scoring={scoring} disabled={!isAdmin}
+                  onChange={(m) => {
+                    setMode(m);
+                    const b = sizeBounds(m);
+                    setSize((s) => Math.min(b.max, Math.max(b.min, s)));
+                    setScoring((s) => normalizeScoring({
+                      ...s, allow_draws: m === "knockout" ? false : s.allow_draws,
+                    }, m));
+                    setForecast(isIndividual(m) ? Math.max(8, players.length) : Math.max(2, teams.length));
+                  }}
+                />
+
+                <div>
+                  <div className="flex items-center justify-between mb-2">
+                    <label className="text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)]">Pessoas por equipa</label>
+                    <span className="font-mono text-lg font-black flex items-center gap-1.5" style={{ color: meta.hue }}>
+                      {sizeChanged && <span className="text-[var(--text-muted)] line-through text-sm">{liveSize}</span>}
+                      {sizeChanged && <ArrowRight size={12} className="text-[var(--text-muted)]" />}
+                      {size}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button type="button" disabled={!isAdmin || size <= sizeBounds(mode).min}
+                      onClick={() => setSize((v) => Math.max(sizeBounds(mode).min, v - 1))} className="btn w-9 px-0" aria-label="Menos um">
+                      <Minus size={13} />
+                    </button>
+                    <input type="range" min={sizeBounds(mode).min} max={sizeBounds(mode).max} value={size} disabled={!isAdmin}
+                      onChange={(e) => setSize(Number(e.target.value))} className="flex-1" />
+                    <button type="button" disabled={!isAdmin || size >= sizeBounds(mode).max}
+                      onClick={() => setSize((v) => Math.min(sizeBounds(mode).max, v + 1))} className="btn w-9 px-0" aria-label="Mais um">
+                      <Plus size={13} />
+                    </button>
+                  </div>
+                  <div className="flex gap-1.5 mt-2 flex-wrap">
+                    {[1, 2, 3, 5, 7, 11].filter((n) => n >= sizeBounds(mode).min && n <= sizeBounds(mode).max).map((n) => (
+                      <button key={n} type="button" disabled={!isAdmin} onClick={() => setSize(n)}
+                        className="h-7 px-2.5 rounded-md font-mono text-[11px] font-bold border transition disabled:opacity-30"
+                        style={{
+                          background: size === n ? meta.hue : "var(--bg-subtle)",
+                          color: size === n ? "#fff" : "var(--text-secondary)",
+                          borderColor: size === n ? meta.hue : "var(--border-subtle)",
+                        }}>{n}v{n}</button>
+                    ))}
+                  </div>
+                  <p className="text-[11px] text-[var(--text-muted)] mt-2 leading-snug">
+                    {draftIndividual
+                      ? `Cada sorteio forma equipas de ${size}. O total de inscritos tem de ser múltiplo de ${size}.`
+                      : `Aumentar o tamanho dissolve as equipas que já não encaixam - as pessoas ficam inscritas.`}
+                  </p>
+                </div>
+              </div>
+            </section>
+
+            <section className="surface-card rounded-xl overflow-hidden">
+              <SectionHead icon={<Target size={14} />} title="Pontuação" hint={rulerLabel(liveScoring)} hue="var(--brass)" />
+              <div className="p-4">
+                <ScoringPanel value={scoring} onChange={setScoring} mode={mode} teamSize={size} disabled={!isAdmin} />
+              </div>
+            </section>
+
+            <section className="surface-card rounded-xl overflow-hidden">
+              <SectionHead icon={<Users size={14} />} title={formIndividual ? "Pessoas inscritas" : "Plantel"}
+                hint={`${rosterCount} registo(s) · ${matches.length} jogo(s)`} hue="var(--felt)" />
+
+              {needsApply && !rosterLocked && (
+                <div className="mc-gate px-4 py-3 flex items-start gap-3 border-b border-[var(--border-subtle)]"
+                  style={{ background: "color-mix(in oklab, var(--brass) 12%, transparent)" }}>
+                  <Zap size={15} className="shrink-0 mt-0.5" style={{ color: "var(--brass)" }} />
+                  <div className="flex-1 min-w-0 text-[11px] leading-snug text-[var(--text-secondary)]">
+                    <b style={{ color: "var(--brass)" }}>Tens alterações por aplicar que resolvem isto.</b>{" "}
+                    {shapeChanged ? (
+                      <>O formato passa de <b>{liveMeta.label}</b> para <b>{meta.label}</b> - aplica para o formulário mudar.</>
+                    ) : rulerPending ? (
+                      <>A régua do jogo passa de <b>{rulerLabel(liveScoring)}</b> para <b>{rulerLabel(scoring)}</b>.</>
+                    ) : (
+                      <>O torneio ainda aceita equipas de <b>{liveSize}</b>, mas já podes preencher <b>{size}</b> nomes: ao inscrever, as alterações são aplicadas primeiro.</>
+                    )}
+                  </div>
+                  <div className="flex gap-1.5 shrink-0">
+                    <button onClick={revertDraft} disabled={busy} className="btn h-7 px-2">Descartar</button>
+                    <button onClick={() => apply()} disabled={!isAdmin || busy || !plan || !!planError}
+                      className="btn btn-go h-7 px-2.5 mc-attn"
+                      style={{ background: "var(--brass)", borderColor: "var(--brass)", color: "#fff" }}>
+                      <Save size={11} /> Aplicar agora
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {rosterLocked && (
+                <div className="px-4 py-3 flex items-start gap-3 text-[11px] leading-snug border-b border-[var(--border-subtle)]"
+                  style={{ background: "color-mix(in oklab, var(--brass) 11%, transparent)", color: "var(--text-secondary)" }}>
+                  <AlertTriangle size={14} className="shrink-0 mt-0.5" style={{ color: "var(--brass)" }} />
+                  <div className="flex-1">
+                    <b>{liveMeta.label}</b> tem quadro fechado: não dá para acrescentar equipas com jogos gerados.
+                    {dirty ? " Tens alterações por aplicar - reiniciar os jogos aplica-as ao mesmo tempo." : " Reiniciar os jogos volta a abrir as inscrições."}
+                  </div>
+                  <button onClick={softReset} disabled={!isAdmin || busy}
+                    className={`btn h-7 px-2.5 shrink-0 ${dirty ? "mc-attn" : ""}`}
+                    style={dirty ? { background: "var(--brass)", borderColor: "var(--brass)", color: "#fff" } : undefined}>
+                    <RotateCcw size={11} /> {dirty ? "Reiniciar e aplicar" : "Reiniciar jogos"}
+                  </button>
+                </div>
+              )}
+
+              <div className="p-4 space-y-3 border-b border-[var(--border-subtle)]">
+                {formIndividual ? (
+                  <form onSubmit={submitRoster} className="flex gap-2">
+                    <input ref={firstField} value={soloName} onChange={(e) => setSoloName(e.target.value)}
+                      disabled={!isAdmin || rosterLocked} placeholder="Nome da pessoa - Enter para inscrever" className="field flex-1" />
+                    <button type="submit" disabled={!isAdmin || busy || rosterLocked || (!shapeChanged && !rulerPending && !soloName.trim())}
+                      className={`btn h-10 px-4 ${shapeChanged || rulerPending ? "btn-go mc-attn" : "btn-solid"}`}>
+                      {shapeChanged || rulerPending ? <Save size={15} /> : <Plus size={15} />} {submitLabel}
+                    </button>
+                  </form>
+                ) : (
+                  <form onSubmit={submitRoster} className="space-y-2">
+                    <input value={teamName} onChange={(e) => setTeamName(e.target.value)} disabled={!isAdmin || rosterLocked}
+                      placeholder="Nome da equipa (opcional) - ex.: Os Finos FC" className="field font-semibold" />
+                    <div className="grid gap-2" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))" }}>
+                      {memberDraft.map((m, i) => (
+                        <div key={i} className="relative">
+                          <input ref={i === 0 ? firstField : undefined} value={m} disabled={!isAdmin || rosterLocked}
+                            onChange={(e) => setMemberDraft((prev) => prev.map((x, j) => (j === i ? e.target.value : x)))}
+                            placeholder={`Pessoa ${i + 1}`} className="field pr-8" />
+                          {i >= liveSize && sizeChanged && (
+                            <span className="absolute right-2 top-1/2 -translate-y-1/2 chip pointer-events-none" style={{ color: "var(--brass)" }}>novo</span>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                    <button type="submit" disabled={!isAdmin || busy || rosterLocked}
+                      className={`btn w-full h-10 ${needsApply ? "btn-go mc-attn" : "btn-solid"}`}
+                      style={needsApply ? { background: "var(--brass)", borderColor: "var(--brass)", color: "#fff" } : undefined}>
+                      {needsApply ? <Save size={15} /> : <Plus size={15} />} {submitLabel}
+                    </button>
+                  </form>
+                )}
+
+                <div className="flex items-center justify-between">
+                  <button type="button" onClick={() => setBulkOpen((v) => !v)}
+                    className="text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center gap-1.5">
+                    <ClipboardPaste size={13} /> {bulkOpen ? "Fechar colagem" : "Colar lista"}
+                  </button>
+                  <span className="text-[10px] font-mono text-[var(--text-muted)]">
+                    {draftIndividual ? "1 pessoa por linha" : `${size} nomes por linha, separados por & , ;`}
+                  </span>
+                </div>
+
+                {bulkOpen && (
+                  <div className="animate-rise">
+                    <textarea value={bulk} onChange={(e) => setBulk(e.target.value)} rows={5} disabled={!isAdmin || rosterLocked}
+                      placeholder={draftIndividual ? "João\nMaria\nPedro" : size === 2 ? "João & Maria\nPedro & Ana" : "Os Finos FC | Rui, Zé, Toni, Nuno, Hugo"}
+                      className="field font-mono text-xs" />
+                    <div className="flex justify-end mt-2">
+                      <button type="button" onClick={importBulk} disabled={!isAdmin || busy || rosterLocked || !bulk.trim()}
+                        className={`btn ${needsApply ? "btn-go mc-attn" : ""}`}>
+                        {needsApply ? <Save size={13} /> : null}
+                        {needsApply ? "Aplicar e importar" : "Importar linhas"}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="px-4 py-2.5 flex items-center gap-2 flex-wrap border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)]/40">
+                <div className="relative flex-1 min-w-[160px]">
+                  <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)]" />
+                  <input value={prefs.q} onChange={(e) => setPrefs((p) => ({ ...p, q: e.target.value }))}
+                    placeholder="Procurar…" className="field h-8 pl-8 text-xs" />
+                </div>
+                <select value={prefs.sort} onChange={(e) => setPrefs((p) => ({ ...p, sort: e.target.value as SortKey }))} className="field h-8 w-auto text-xs">
+                  <option value="seed">Ordem de inscrição</option>
+                  <option value="name">Nome A-Z</option>
+                  <option value="wins">Vitórias</option>
+                  <option value="games">Jogos</option>
+                  <option value="members">Nº de pessoas</option>
+                </select>
+                {!formIndividual && (
+                  <select value={prefs.filter} onChange={(e) => setPrefs((p) => ({ ...p, filter: e.target.value as FilterKey }))} className="field h-8 w-auto text-xs">
+                    <option value="all">Todas</option>
+                    <option value="complete">Completas</option>
+                    <option value="short">Incompletas</option>
+                    <option value="named">Com nome</option>
+                  </select>
+                )}
+                {!formIndividual && visibleTeams.length > 0 && (
+                  <button onClick={() => setSelected((s) => s.size === visibleTeams.length ? new Set() : new Set(visibleTeams.map((x) => x.team.id)))}
+                    className="btn h-8 px-2.5">
+                    {selected.size === visibleTeams.length ? "Limpar" : "Selecionar"}
+                  </button>
+                )}
+              </div>
+
+              {selected.size > 0 && (
+                <div className="px-4 py-2.5 flex items-center gap-2 flex-wrap animate-rise border-b border-[var(--border-subtle)]"
+                  style={{ background: "color-mix(in oklab, var(--wine) 10%, transparent)" }}>
+                  <span className="text-xs font-bold" style={{ color: "var(--wine)" }}>{selected.size} selecionada(s)</span>
+                  <button onClick={bulkRemove} disabled={!isAdmin || busy} className="btn btn-danger h-8"><Trash2 size={12} /> Remover</button>
+                  <button onClick={() => setSelected(new Set())} className="btn h-8 px-2"><X size={12} /></button>
+                </div>
+              )}
+
+              {formIndividual || teams.length === 0 ? (
+                visiblePlayers.length === 0 ? (
+                  <Empty text={formIndividual ? "Ninguém inscrito ainda." : "Sem equipas. Inscreve acima ou muda o formato para sorteio."} />
+                ) : (
+                  <div className="divide-y divide-[var(--border-subtle)]">
+                    {visiblePlayers.map((p, i) => (
+                      <div key={p.id} className="flex items-center gap-3 px-4 py-2.5 text-sm hover:bg-[var(--bg-subtle)]/50 transition">
+                        <span className="w-7 text-xs font-mono text-[var(--text-muted)]">#{String(i + 1).padStart(2, "0")}</span>
+                        <span className="font-semibold flex-1 truncate">{p.name}</span>
+                        {formIndividual && (
+                          <span className="font-mono text-[11px] text-[var(--text-muted)] shrink-0">{p.wins}V · {p.draws}E · {p.losses}D</span>
+                        )}
+                        <button onClick={() => removeSolo(p)} disabled={!isAdmin || busy}
+                          className="w-8 h-8 rounded-md grid place-items-center text-[var(--text-muted)] hover:text-[var(--clay)] hover:bg-[color-mix(in_oklab,var(--clay)_12%,transparent)] transition disabled:opacity-30"
+                          title="Remover"><Trash2 size={14} /></button>
+                      </div>
+                    ))}
+                  </div>
+                )
+              ) : visibleTeams.length === 0 ? (
+                <Empty text="Nada corresponde ao filtro." />
+              ) : (
+                <div className="divide-y divide-[var(--border-subtle)]">
+                  {visibleTeams.map((x, i) => (
+                    <div key={x.team.id} className="flex items-start gap-3 px-4 py-3 hover:bg-[var(--bg-subtle)]/50 transition">
+                      <input type="checkbox" checked={selected.has(x.team.id)}
+                        onChange={() => setSelected((s) => { const n = new Set(s); if (n.has(x.team.id)) n.delete(x.team.id); else n.add(x.team.id); return n; })}
+                        className="mt-1.5 w-4 h-4 accent-[var(--wine)] shrink-0" aria-label="Selecionar" />
+                      <span className="w-7 text-xs font-mono text-[var(--text-muted)] pt-1 shrink-0">#{String(i + 1).padStart(2, "0")}</span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2 flex-wrap mb-1">
+                          <span className="text-sm font-bold truncate">{teamLabel(x)}</span>
+                          {x.members.length !== liveSize && <span className="chip" style={{ color: "var(--brass)" }}>{x.members.length}/{liveSize}</span>}
+                          {gamesPlayed(x.team) > 0 && (
+                            <span className="chip" style={{ color: "var(--felt)" }}>{x.team.wins}V {x.team.draws}E {x.team.losses}D</span>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap gap-1">
+                          {x.members.map((m) => (
+                            <span key={m.player_id} className="px-2 py-0.5 rounded text-[11px] font-medium surface-subtle">{m.name}</span>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button onClick={() => setDrawer(x)} disabled={!isAdmin}
+                          className="w-8 h-8 rounded-md grid place-items-center text-[var(--text-muted)] hover:text-[var(--azure)] hover:bg-[color-mix(in_oklab,var(--azure)_12%,transparent)] transition disabled:opacity-30"
+                          title="Editar"><Pencil size={14} /></button>
+                        <button onClick={() => removeTeam(x)} disabled={!isAdmin || busy}
+                          className="w-8 h-8 rounded-md grid place-items-center text-[var(--text-muted)] hover:text-[var(--clay)] hover:bg-[color-mix(in_oklab,var(--clay)_12%,transparent)] transition disabled:opacity-30"
+                          title="Remover"><Trash2 size={14} /></button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {!formIndividual && loosePlayers.length > 0 && (
+                <div className="px-4 py-3 border-t border-[var(--border-subtle)]">
+                  <div className="text-[10px] font-mono uppercase tracking-wider text-[var(--text-muted)] mb-2">
+                    {loosePlayers.length} pessoa(s) sem equipa
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {loosePlayers.map((p) => (
+                      <span key={p.id} className="chip" style={{ color: "var(--brass)" }}>
+                        {p.name}
+                        <button onClick={() => removeSolo(p)} disabled={!isAdmin} className="ml-0.5 opacity-60 hover:opacity-100" title="Remover"><X size={9} /></button>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </section>
+
+            <section className="surface-card rounded-xl overflow-hidden" style={{ borderColor: "color-mix(in oklab, var(--clay) 35%, var(--border-subtle))" }}>
+              <SectionHead icon={<ShieldAlert size={14} />} title="Zona de risco" hint="Ações irreversíveis" hue="var(--clay)" />
+              <div className="p-4 space-y-2.5">
+                <DangerRow title={dirty ? "Reiniciar jogos + aplicar alterações" : "Reiniciar jogos"}
+                  body={dirty ? `Apaga ${matches.length} jogo(s) e grava ${describePatch()}.` : "Apaga jogos e estatísticas. Mantém as equipas inscritas."}
+                  action={
+                    <button onClick={softReset} disabled={!isAdmin || busy} className={`btn ${dirty ? "mc-attn" : ""}`}
+                      style={dirty ? { background: "var(--brass)", borderColor: "var(--brass)", color: "#fff" } : undefined}>
+                      <RotateCcw size={13} /> {dirty ? "Reiniciar e aplicar" : "Reiniciar"}
+                    </button>
+                  } />
+                <DangerRow title={dirty ? "Dissolver equipas + aplicar alterações" : "Dissolver equipas"}
+                  body="Apaga equipas e jogos. As pessoas ficam inscritas."
+                  action={<button onClick={dissolve} disabled={!isAdmin || busy} className="btn btn-danger"><Undo2 size={13} /> Dissolver</button>} />
+                <DangerRow title="Apagar torneio" body="Remove tudo, incluindo histórico e auditoria deste torneio."
+                  action={<button onClick={destroy} disabled={!isAdmin || busy} className="btn btn-danger"><Trash2 size={13} /> Apagar</button>} />
+              </div>
+            </section>
+          </div>
+
+          <aside ref={railRef} className="space-y-4 xl:sticky xl:top-20">
+            <FormatSimulator mode={mode} teamSize={size} targetWins={scoring.target_wins}
+              participants={forecast} onParticipants={setForecast} />
+
+            <div className="surface-card rounded-xl overflow-hidden">
+              <div className="px-4 py-2.5 border-b border-[var(--border-subtle)] text-[10px] font-mono uppercase tracking-[0.2em] font-bold flex items-center justify-between"
+                style={{
+                  background: dirty ? "color-mix(in oklab, var(--brass) 12%, var(--bg-subtle))" : "var(--bg-subtle)",
+                  color: planError ? "var(--clay)" : dirty ? "var(--brass)" : "var(--text-muted)",
+                }}>
+                <span>{planError ? "Alteração inválida" : dirty ? "Alterações por aplicar" : "Tudo guardado"}</span>
+                {planLoading && <Loader2 size={12} className="animate-spin" />}
+              </div>
+              <div className="p-4 space-y-3">
+                {!dirty ? (
+                  <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">
+                    Mexe no formato, na contagem ou na tabela de pontos - o impacto aparece aqui antes de aplicares.
+                  </p>
+                ) : (
+                  <>
+                    <div className="flex flex-wrap gap-1.5">
+                      {patch.name !== undefined && <span className="chip" style={{ color: "var(--azure)" }}>nome</span>}
+                      {patch.mode !== undefined && <span className="chip" style={{ color: meta.hue }}>formato</span>}
+                      {patch.team_size !== undefined && <span className="chip" style={{ color: "var(--violet)" }}>equipa de {size}</span>}
+                      {patch.scoring && describeScoringPatch(patch.scoring).map((b) => (
+                        <span key={b} className="chip" style={{ color: "var(--brass)" }}>{b}</span>
+                      ))}
+                    </div>
+
+                    {planError && (
+                      <div className="rounded-lg p-3 text-[11px] leading-snug"
+                        style={{ background: "color-mix(in oklab, var(--clay) 10%, transparent)", border: "1px solid color-mix(in oklab, var(--clay) 30%, transparent)", color: "var(--text-secondary)" }}>
+                        <div className="flex items-center gap-1.5 font-bold mb-1" style={{ color: "var(--clay)" }}>
+                          <AlertTriangle size={12} /> Corrige antes de aplicar
+                        </div>
+                        {planError}
+                      </div>
+                    )}
+
+                    {attention && !planError && (
+                      <div className="rounded-lg px-3 py-2 text-[11px] leading-snug flex items-start gap-2"
+                        style={{ background: "color-mix(in oklab, var(--brass) 14%, transparent)", border: "1px solid color-mix(in oklab, var(--brass) 34%, transparent)", color: "var(--text-secondary)" }}>
+                        <Zap size={12} className="shrink-0 mt-0.5" style={{ color: "var(--brass)" }} />
+                        <span>Aplicar isto desbloqueia as inscrições.</span>
+                      </div>
+                    )}
+
+                    {plan && plan.reset !== "none" && (
+                      <div className="rounded-lg p-3 space-y-2"
+                        style={{
+                          background: `color-mix(in oklab, ${plan.reset === "roster" ? "var(--clay)" : "var(--brass)"} 10%, transparent)`,
+                          border: `1px solid color-mix(in oklab, ${plan.reset === "roster" ? "var(--clay)" : "var(--brass)"} 30%, transparent)`,
+                        }}>
+                        <div className="flex items-center gap-1.5 text-[11px] font-bold"
+                          style={{ color: plan.reset === "roster" ? "var(--clay)" : "var(--brass)" }}>
+                          <AlertTriangle size={12} />
+                          {plan.reset === "roster" ? "Dissolve o plantel" : "Reinicia os jogos"}
+                        </div>
+                        <div className="grid grid-cols-3 gap-1.5 text-center">
+                          <Impact label="Jogos" value={plan.matches_lost} />
+                          <Impact label="Equipas" value={plan.teams_lost} />
+                          <Impact label="Pessoas" value={plan.players_kept} keep />
+                        </div>
+                        <ul className="space-y-1 text-[11px] text-[var(--text-secondary)] leading-snug list-disc pl-4">
+                          {plan.reasons.map((r) => <li key={r}>{r}</li>)}
+                        </ul>
+                      </div>
+                    )}
+
+                    <div className="flex gap-2">
+                      <button onClick={revertDraft} disabled={busy} className="btn flex-1"><Undo2 size={13} /> Repor</button>
+                      <button onClick={() => apply()} disabled={!isAdmin || busy || !!planError || !plan}
+                        className={`btn btn-go flex-1 ${attention ? "mc-attn" : ""}`}
+                        style={attention ? { background: "var(--brass)", borderColor: "var(--brass)", color: "#fff" } : undefined}>
+                        {busy ? <Loader2 size={13} className="animate-spin" /> : <Save size={13} />}
+                        {planLoading ? "A calcular…" : "Aplicar"}
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+            </div>
+
+            <div className="surface-card rounded-xl p-4">
+              <div className="text-[10px] font-mono uppercase tracking-[0.2em] text-[var(--text-muted)] font-bold mb-2.5">Estado atual</div>
+              <dl className="space-y-1.5 text-xs">
+                <Line k="Formato" v={`${liveMeta.glyph} ${liveMeta.label}`} />
+                <Line k="Equipa de" v={`${liveSize} pessoa(s)`} />
+                <Line k="Jogo" v={rulerLabel(liveScoring)} />
+                <Line k="Tabela" v={`${liveScoring.win_points} / ${liveScoring.draw_points} / ${liveScoring.loss_points}`} />
+                <Line k="Fecha em" v={victoryLabel(liveScoring, liveMode)} />
+                <Line k="Equipas / pessoas" v={`${teams.length} / ${players.length}`} />
+                <Line k="Jogos" v={`${matches.filter((m) => m.status === "finished").length}/${matches.length}`} />
+                <Line k="Previsto" v={`${shape.rounds} rondas · ${shape.games} jogos`} />
+              </dl>
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {drawer && (
+        <TeamDrawer team={drawer} size={liveSize}
+          hasGames={matches.some((m) => m.team_a_id === drawer.team.id || m.team_b_id === drawer.team.id)}
+          onClose={() => setDrawer(null)}
+          onSave={async (n, names) => {
+            await api.updateTeam(drawer.team.id, n, names);
+            toast.success("Equipa atualizada"); setDrawer(null); await refresh();
+          }} />
+      )}
+
+      {confirm && (
+        <Confirm title={confirm.title} body={confirm.body} danger={confirm.danger} label={confirm.label} busy={busy}
+          onCancel={() => setConfirm(null)}
+          onConfirm={async () => {
+            setBusy(true);
+            try { await confirm.run(); setConfirm(null); }
+            catch (e) { toast.error(errText(e)); }
+            finally { setBusy(false); }
+          }} />
+      )}
+    </AppShell>
+  );
+}
+
+function SectionHead({ icon, title, hint, hue }: { icon: React.ReactNode; title: string; hint?: string; hue: string }) {
+  return (
+    <div className="px-4 py-2.5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-3"
+      style={{ background: `color-mix(in oklab, ${hue} 8%, var(--bg-subtle))` }}>
+      <span className="flex items-center gap-2 text-xs font-bold" style={{ color: hue }}>{icon}{title}</span>
+      {hint && <span className="text-[10px] font-mono text-[var(--text-muted)] truncate">{hint}</span>}
+    </div>
+  );
+}
+
+const Impact = ({ label, value, keep }: { label: string; value: number; keep?: boolean }) => (
+  <div className="rounded surface-subtle px-1 py-1.5">
+    <div className="font-mono text-sm font-black tabular-nums" style={{ color: keep ? "var(--felt)" : "var(--clay)" }}>
+      {keep ? value : `−${value}`}
+    </div>
+    <div className="text-[9px] font-mono uppercase text-[var(--text-muted)]">{label}</div>
+  </div>
+);
+
+const Line = ({ k, v }: { k: string; v: string }) => (
+  <div className="flex justify-between gap-3">
+    <dt className="text-[var(--text-muted)] shrink-0">{k}</dt>
+    <dd className="font-semibold text-right truncate">{v}</dd>
+  </div>
+);
+
+const Empty = ({ text }: { text: string }) => (
+  <div className="py-12 text-center text-[var(--text-muted)]">
+    <Users size={28} className="mx-auto mb-2 opacity-35" />
+    <p className="text-xs">{text}</p>
+  </div>
+);
+
+function DangerRow({ title, body, action }: { title: string; body: string; action: React.ReactNode }) {
+  return (
+    <div className="flex items-center justify-between gap-3 surface-subtle rounded-lg px-3.5 py-2.5">
+      <div className="min-w-0">
+        <div className="text-xs font-bold">{title}</div>
+        <div className="text-[11px] text-[var(--text-muted)] leading-snug">{body}</div>
+      </div>
+      <div className="shrink-0">{action}</div>
+    </div>
+  );
+}
+
+function Confirm({ title, body, danger, label, busy, onCancel, onConfirm }: {
+  title: string; body: string[]; danger?: boolean; label?: string; busy: boolean;
+  onCancel: () => void; onConfirm: () => void;
+}) {
+  return (
+    <div className="fixed inset-0 z-[110] grid place-items-center p-4" style={{ background: "var(--scrim)" }} onClick={onCancel}>
+      <div className="surface-overlay rounded-xl p-5 max-w-md w-full animate-rise" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center gap-2 mb-3">
+          <AlertTriangle size={17} style={{ color: danger ? "var(--clay)" : "var(--brass)" }} />
+          <h2 className="text-base font-bold">{title}</h2>
+        </div>
+        <ul className="space-y-1.5 text-xs text-[var(--text-secondary)] leading-relaxed list-disc pl-4 mb-4">
+          {body.map((b, i) => <li key={`${i}-${b}`}>{b}</li>)}
+        </ul>
+        <div className="flex justify-end gap-2">
+          <button onClick={onCancel} className="btn">Cancelar</button>
+          <button onClick={onConfirm} disabled={busy} className={danger ? "btn btn-danger" : "btn btn-go"}>
+            {busy ? <Loader2 size={13} className="animate-spin" /> : <Check size={13} />} {label ?? "Confirmar"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function TeamDrawer({ team, size, hasGames, onClose, onSave }: {
+  team: TeamWithPlayers; size: number; hasGames: boolean;
+  onClose: () => void; onSave: (name: string, names: string[] | null) => Promise<void>;
+}) {
+  const [name, setName] = useState(team.team.name ?? "");
+  const [names, setNames] = useState<string[]>(() => {
+    const base = team.members.map((m) => m.name);
+    while (base.length < size) base.push("");
+    return base.slice(0, size);
+  });
+  const [busy, setBusy] = useState(false);
+  const stats = [
+    ["V", team.team.wins, "var(--felt)"],
+    ["E", team.team.draws, "var(--azure)"],
+    ["D", team.team.losses, "var(--clay)"],
+    ["J", gamesPlayed(team.team), "var(--brass)"],
+  ] as const;
+
+  return (
+    <div className="fixed inset-0 z-[110] flex justify-end" style={{ background: "var(--scrim)" }} onClick={onClose}>
+      <div className="w-full max-w-md h-full overflow-y-auto surface-overlay animate-rise p-5" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-start justify-between gap-3 mb-4">
+          <div className="min-w-0">
+            <div className="text-[10px] font-mono uppercase tracking-widest text-[var(--text-muted)]">Equipa #{team.team.id}</div>
+            <h2 className="text-xl font-black tracking-tight truncate">{teamLabel(team)}</h2>
+          </div>
+          <button onClick={onClose} className="w-8 h-8 rounded grid place-items-center hover:bg-[var(--bg-hover)] shrink-0"><X size={16} /></button>
+        </div>
+
+        <div className="grid grid-cols-4 gap-2 mb-4">
+          {stats.map(([l, v, c]) => (
+            <div key={l} className="rounded-lg surface-subtle px-2 py-2 text-center">
+              <div className="font-mono text-lg font-black tabular-nums" style={{ color: c }}>{v}</div>
+              <div className="text-[9px] font-mono uppercase text-[var(--text-muted)]">{l}</div>
+            </div>
+          ))}
+        </div>
+
+        <label className="text-[10px] font-mono uppercase tracking-wider text-[var(--text-muted)] block mb-1.5">Nome da equipa</label>
+        <input value={name} onChange={(e) => setName(e.target.value)} className="field mb-4" placeholder="(sem nome)" />
+
+        <div className="flex items-center justify-between mb-1.5">
+          <label className="text-[10px] font-mono uppercase tracking-wider text-[var(--text-muted)]">Plantel · {size}</label>
+          {hasGames && <span className="chip" style={{ color: "var(--brass)" }}>bloqueado</span>}
+        </div>
+
+        {hasGames && (
+          <p className="text-[11px] text-[var(--text-secondary)] mb-2 leading-snug rounded-md px-2.5 py-1.5"
+            style={{ background: "color-mix(in oklab, var(--brass) 11%, transparent)", border: "1px solid color-mix(in oklab, var(--brass) 26%, transparent)" }}>
+            Esta equipa já tem jogos. Podes mudar o nome; para trocar pessoas, reinicia os jogos na Gestão.
+          </p>
+        )}
+
+        <div className="space-y-2 mb-5">
+          {names.map((n, i) => (
+            <input key={i} value={n} disabled={hasGames}
+              onChange={(e) => setNames((p) => p.map((x, j) => (j === i ? e.target.value : x)))}
+              placeholder={`Pessoa ${i + 1}`} className="field" />
+          ))}
+        </div>
+
+        <div className="flex gap-2">
+          <button onClick={onClose} className="btn flex-1">Cancelar</button>
+          <button disabled={busy} className="btn btn-go flex-1"
+            onClick={async () => {
+              setBusy(true);
+              try { await onSave(name, hasGames ? null : names); }
+              catch (e) { toast.error(e instanceof Error ? e.message : String(e)); }
+              finally { setBusy(false); }
+            }}>
+            {busy ? <Loader2 size={13} className="animate-spin" /> : <Save size={13} />} Guardar
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
