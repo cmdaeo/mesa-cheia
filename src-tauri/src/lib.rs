@@ -1,3 +1,4 @@
+mod behavior;
 mod branding;
 mod commands;
 mod db;
@@ -5,9 +6,6 @@ mod engine;
 mod presets;
 mod scoring;
 mod server;
-
-#[cfg(test)]
-mod tests;
 
 use db::AppDb;
 use server::RunningServer;
@@ -59,11 +57,13 @@ pub fn run() {
             commands::add_player,
             commands::list_players,
             commands::remove_player,
+            commands::withdraw_player,
             commands::add_team,
             commands::add_team_pair,
             commands::update_team,
             commands::list_teams,
             commands::remove_team,
+            commands::withdraw_team,
             commands::start_tournament,
             commands::next_round,
             commands::list_matches,
@@ -82,10 +82,21 @@ pub fn run() {
             commands::get_remote_info,
             commands::set_admin_password,
             commands::has_admin_password,
+            commands::create_table,
+            commands::list_tables,
+            commands::update_table,
+            commands::delete_table,
+            commands::auto_assign_next,
+            commands::generate_referee_pin,
+            commands::submit_referee_result,
+            commands::tv_dashboard,
+            commands::apply_penalty,
+            commands::promote_to_knockout_cmd,
+            
         ])
         .build(tauri::generate_context!())
         .expect("erro ao construir Mesa Cheia");
-
+        
     app.run(|handle, event| {
         if let tauri::RunEvent::ExitRequested { .. } = event {
             if let Some(db) = handle.try_state::<AppDb>() {

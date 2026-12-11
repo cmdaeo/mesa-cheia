@@ -16,15 +16,15 @@ fn lock(db: &Db) -> Result<std::sync::MutexGuard<'_, Connection>, BridgeError> {
 }
 
 pub fn start_tournament(db: &Db, tid: i64) -> Result<(), BridgeError> {
-    let conn = lock(db)?;
-    crate::commands::start_tournament_impl(&conn, tid)
+    let mut conn = lock(db)?;
+    crate::commands::start_tournament_impl(&mut conn, tid)
         .map(|_| ())
         .map_err(|e| BridgeError(e.to_string()))
 }
 
 pub fn next_round(db: &Db, tid: i64) -> Result<(), BridgeError> {
-    let conn = lock(db)?;
-    crate::commands::next_round_impl(&conn, tid)
+    let mut conn = lock(db)?;
+    crate::commands::next_round_impl(&mut conn, tid)
         .map(|_| ())
         .map_err(|e| BridgeError(e.to_string()))
 }
@@ -37,21 +37,22 @@ pub fn register_result(
     score_a: Option<u32>,
     score_b: Option<u32>,
 ) -> Result<(), BridgeError> {
-    let conn = lock(db)?;
+    let mut conn = lock(db)?;
     let input = crate::commands::RegisterResultInput {
         match_id: mid,
-        result_type: result_type.to_string(),
-        winner: winner.map(|s| s.to_string()),
+        result_type: result_type.into(),
+        winner: winner.map(Into::into),
         score_a,
         score_b,
+        sets: None,
     };
-    crate::commands::register_result_impl(&conn, input)
+    crate::commands::register_result_impl(&mut conn, input)
         .map_err(|e| BridgeError(e.to_string()))
 }
 
 pub fn revert_result(db: &Db, mid: i64) -> Result<(), BridgeError> {
-    let conn = lock(db)?;
-    crate::commands::revert_result_impl(&conn, mid)
+    let mut conn = lock(db)?;
+    crate::commands::revert_result_impl(&mut conn, mid)
         .map_err(|e| BridgeError(e.to_string()))
 }
 
@@ -74,19 +75,19 @@ pub fn start_match(db: &Db, mid: i64) -> Result<(), BridgeError> {
 }
 
 pub fn restart_tournament(db: &Db, tid: i64, shuffle: bool) -> Result<(), BridgeError> {
-    let conn = lock(db)?;
-    crate::commands::restart_tournament_impl(&conn, tid, shuffle)
+    let mut conn = lock(db)?;
+    crate::commands::restart_tournament_impl(&mut conn, tid, shuffle)
         .map_err(|e| BridgeError(e.to_string()))
 }
 
 pub fn remove_team(db: &Db, team_id: i64) -> Result<(), BridgeError> {
-    let conn = lock(db)?;
-    crate::commands::remove_team_impl(&conn, team_id)
+    let mut conn = lock(db)?;
+    crate::commands::remove_team_impl(&mut conn, team_id)
         .map_err(|e| BridgeError(e.to_string()))
 }
 
 pub fn remove_player(db: &Db, player_id: i64) -> Result<(), BridgeError> {
-    let conn = lock(db)?;
-    crate::commands::remove_player_impl(&conn, player_id)
+    let mut conn = lock(db)?;
+    crate::commands::remove_player_impl(&mut conn, player_id)
         .map_err(|e| BridgeError(e.to_string()))
 }

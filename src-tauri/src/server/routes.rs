@@ -24,8 +24,15 @@ impl LoginLimiter {
         let mut map = self.attempts.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
         let window = Duration::from_secs(300);
+        
+        if let Some(e) = map.get_mut(&ip) {
+            e.retain(|t| now.duration_since(*t) < window);
+            if e.is_empty() {
+                map.remove(&ip);
+            }
+        }
+        
         let e = map.entry(ip).or_default();
-        e.retain(|t| now.duration_since(*t) < window);
         if e.len() >= 5 {
             let oldest = e.iter().min().copied().unwrap_or(now);
             return Err(window.saturating_sub(now.duration_since(oldest)).as_secs().max(1));
@@ -43,6 +50,20 @@ pub struct AppState {
     pub data_dir: PathBuf,
     pub login_limiter: Arc<LoginLimiter>,
     pub secure_cookies: bool,
+}
+
+async fn db_blocking<F, T>(db: Arc<Mutex<Connection>>, f: F) -> Result<T, Response>
+where
+    F: FnOnce(&mut Connection) -> Result<T, DbError> + Send + 'static,
+    T: Send + 'static,
+{
+    tokio::task::spawn_blocking(move || {
+        let mut conn = db.lock().map_err(|_| DbError::LockPoisoned)?;
+        f(&mut conn)
+    })
+    .await
+    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response())?
+    .map_err(cerr)
 }
 
 pub fn build_router(state: AppState) -> Router {
@@ -65,7 +86,9 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/tournaments/:id/export.json", get(api_json))
         .route("/api/teams/:id/update", post(api_update_team))
         .route("/api/teams/:id/remove", post(api_remove_team))
+        .route("/api/teams/:id/withdraw", post(api_withdraw_team))
         .route("/api/players/:id/remove", post(api_remove_player))
+        .route("/api/players/:id/withdraw", post(api_withdraw_player))
         .route("/api/matches/:id/assign", post(api_assign))
         .route("/api/matches/:id/unassign", post(api_unassign))
         .route("/api/matches/:id/start", post(api_start_match))
@@ -78,12 +101,18 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/auth/logout", post(api_logout))
         .route("/api/auth/me", get(api_me))
         .route("/api/ws", get(ws_handler))
+        .route("/api/tournaments/:id/tables", get(api_list_tables).post(api_create_table))
+        .route("/api/tables/:id", put(api_update_table).delete(api_delete_table))
+        .route("/api/tournaments/:id/auto_assign", post(api_auto_assign))
+        .route("/api/tables/:id/pin", post(api_generate_pin))
+        .route("/api/referee/submit", post(api_referee_submit))
+        .route("/api/tv/:id", get(api_tv_dashboard))
+        .route("/api/tv/:id/ws", get(ws_tv_handler))
         .fallback(get(crate::server::embedded::static_handler))
         .with_state(state)
 }
 
 const COOKIE: &str = "mc_session";
-
 fn token(headers: &HeaderMap) -> Option<String> {
     if let Some(v) = headers.get("x-session").and_then(|v| v.to_str().ok()) {
         if !v.is_empty() { return Some(v.to_string()); }
@@ -128,35 +157,45 @@ fn field<'a>(v: &'a serde_json::Value, k: &str) -> Result<&'a str, Response> {
 }
 
 async fn api_presets() -> Json<serde_json::Value> { Json(serde_json::to_value(crate::presets::all()).unwrap_or(serde_json::json!([]))) }
-
 async fn api_tournaments(State(s): State<AppState>) -> Result<Json<serde_json::Value>, Response> {
-    let c = s.db.lock().map_err(lerr)?; ok(cmd::list_tournaments_impl(&c).map_err(cerr)?)
+    let res = db_blocking(s.db.clone(), |c| cmd::list_tournaments_impl(c)).await?;
+    ok(res)
 }
 async fn api_tournament(State(s): State<AppState>, AxumPath(id): AxumPath<i64>) -> Result<Json<serde_json::Value>, Response> {
-    let c = s.db.lock().map_err(lerr)?; ok(cmd::get_tournament_impl(&c, id).map_err(cerr)?)
+    let res = db_blocking(s.db.clone(), move |c| cmd::get_tournament_impl(c, id)).await?;
+    ok(res)
 }
 async fn api_matches(State(s): State<AppState>, AxumPath(id): AxumPath<i64>) -> Result<Json<serde_json::Value>, Response> {
-    let c = s.db.lock().map_err(lerr)?; ok(cmd::list_matches_impl(&c, id).map_err(cerr)?)
+    let res = db_blocking(s.db.clone(), move |c| cmd::list_matches_impl(c, id)).await?;
+    ok(res)
 }
 async fn api_teams(State(s): State<AppState>, AxumPath(id): AxumPath<i64>) -> Result<Json<serde_json::Value>, Response> {
-    let c = s.db.lock().map_err(lerr)?; ok(cmd::list_teams_impl(&c, id).map_err(cerr)?)
+    let res = db_blocking(s.db.clone(), move |c| cmd::list_teams_impl(c, id)).await?;
+    ok(res)
 }
 async fn api_players(State(s): State<AppState>, AxumPath(id): AxumPath<i64>) -> Result<Json<serde_json::Value>, Response> {
-    let c = s.db.lock().map_err(lerr)?; ok(cmd::load_players(&c, id).map_err(cerr)?)
+    let res = db_blocking(s.db.clone(), move |c| cmd::load_players(c, id)).await?;
+    ok(res)
 }
 async fn api_csv(State(s): State<AppState>, AxumPath(id): AxumPath<i64>) -> Result<Response, Response> {
-    let c = s.db.lock().map_err(lerr)?;
-    Ok(([(header::CONTENT_TYPE, "text/csv; charset=utf-8")], cmd::export_tournament_csv_impl(&c, id).map_err(cerr)?).into_response())
+    let res = db_blocking(s.db.clone(), move |c| cmd::export_tournament_csv_impl(c, id)).await?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, "text/csv; charset=utf-8".to_string()),
+            (header::CONTENT_DISPOSITION, format!("attachment; filename=\"torneio_{}.csv\"", id)),
+        ],
+        res,
+    ).into_response())
 }
 async fn api_json(State(s): State<AppState>, AxumPath(id): AxumPath<i64>) -> Result<Response, Response> {
-    let c = s.db.lock().map_err(lerr)?;
-    Ok(([(header::CONTENT_TYPE, "application/json; charset=utf-8")], cmd::export_tournament_json_impl(&c, id).map_err(cerr)?).into_response())
+    let res = db_blocking(s.db.clone(), move |c| cmd::export_tournament_json_impl(c, id)).await?;
+    Ok(([(header::CONTENT_TYPE, "application/json; charset=utf-8")], res).into_response())
 }
-
 #[derive(Deserialize)] struct AuditQ { limit: Option<i64> }
 async fn api_audit(State(s): State<AppState>, h: HeaderMap, Query(q): Query<AuditQ>) -> Result<Json<serde_json::Value>, Response> {
     admin(&s, &h).await?;
-    let c = s.db.lock().map_err(lerr)?; ok(cmd::list_audit_log_impl(&c, q.limit).map_err(cerr)?)
+    let res = db_blocking(s.db.clone(), move |c| cmd::list_audit_log_impl(c, q.limit)).await?;
+    ok(res)
 }
 async fn api_backup(State(s): State<AppState>, h: HeaderMap) -> Result<Json<serde_json::Value>, Response> {
     admin(&s, &h).await?;
@@ -169,7 +208,6 @@ async fn api_session(State(s): State<AppState>) -> Json<serde_json::Value> {
         "has_password": auth::has_password(&s.data_dir),
     }))
 }
-
 #[derive(Deserialize)] struct Login { password: String }
 async fn api_login(State(s): State<AppState>, ConnectInfo(a): ConnectInfo<SocketAddr>, Json(i): Json<Login>) -> Response {
     if let Err(sec) = s.login_limiter.check(a.ip()) {
@@ -190,20 +228,14 @@ async fn api_me(State(s): State<AppState>, h: HeaderMap) -> Json<serde_json::Val
         .unwrap_or_else(|| "public".into());
     Json(serde_json::json!({ "role": role }))
 }
-
-async fn api_add_player(State(s): State<AppState>, h: HeaderMap, AxumPath(tid): AxumPath<i64>, Json(v): Json<serde_json::Value>)
-    -> Result<Json<serde_json::Value>, Response>
-{
+async fn api_add_player(State(s): State<AppState>, h: HeaderMap, AxumPath(tid): AxumPath<i64>, Json(v): Json<serde_json::Value>) -> Result<Json<serde_json::Value>, Response> {
     admin(&s, &h).await?;
     let name = field(&v, "name")?.to_string();
-    let c = s.db.lock().map_err(lerr)?;
-    let p = cmd::add_player_impl(&c, tid, name).map_err(cerr)?;
-    drop(c); s.server.broadcast_refresh(Some(tid)); ok(p)
+    let res = db_blocking(s.db.clone(), move |c| cmd::add_player_impl(c, tid, name)).await?;
+    s.server.broadcast_refresh(Some(tid)); 
+    ok(res)
 }
-
-async fn api_add_team(State(s): State<AppState>, h: HeaderMap, AxumPath(tid): AxumPath<i64>, Json(v): Json<serde_json::Value>)
-    -> Result<Json<serde_json::Value>, Response>
-{
+async fn api_add_team(State(s): State<AppState>, h: HeaderMap, AxumPath(tid): AxumPath<i64>, Json(v): Json<serde_json::Value>) -> Result<Json<serde_json::Value>, Response> {
     admin(&s, &h).await?;
     let names: Vec<String> = if let Some(a) = v.get("player_names").and_then(|x| x.as_array()) {
         a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect()
@@ -211,125 +243,122 @@ async fn api_add_team(State(s): State<AppState>, h: HeaderMap, AxumPath(tid): Ax
         vec![field(&v, "player_a_name")?.to_string(), field(&v, "player_b_name")?.to_string()]
     };
     let label = v.get("team_name").and_then(|x| x.as_str()).map(|s| s.to_string());
-    let c = s.db.lock().map_err(lerr)?;
-    let t = cmd::add_team_impl(&c, tid, names, label).map_err(cerr)?;
-    drop(c); s.server.broadcast_refresh(Some(tid)); ok(t)
+    let res = db_blocking(s.db.clone(), move |c| cmd::add_team_impl(c, tid, names, label)).await?;
+    s.server.broadcast_refresh(Some(tid)); 
+    ok(res)
 }
-
-async fn api_update_team(State(s): State<AppState>, h: HeaderMap, AxumPath(id): AxumPath<i64>, Json(v): Json<serde_json::Value>)
-    -> Result<Json<serde_json::Value>, Response>
-{
+async fn api_update_team(State(s): State<AppState>, h: HeaderMap, AxumPath(id): AxumPath<i64>, Json(v): Json<serde_json::Value>) -> Result<Json<serde_json::Value>, Response> {
     admin(&s, &h).await?;
     let name = v.get("name").and_then(|x| x.as_str()).map(|s| s.to_string());
     let names = v.get("player_names").and_then(|x| x.as_array())
         .map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect::<Vec<String>>());
-    let c = s.db.lock().map_err(lerr)?;
-    let t = cmd::update_team_impl(&c, id, name, names).map_err(cerr)?;
-    drop(c); s.server.broadcast_refresh(None); ok(t)
+    let res = db_blocking(s.db.clone(), move |c| cmd::update_team_impl(c, id, name, names)).await?;
+    s.server.broadcast_refresh(None); 
+    ok(res)
 }
-
+async fn api_withdraw_team(State(s): State<AppState>, h: HeaderMap, AxumPath(id): AxumPath<i64>) -> Result<Json<serde_json::Value>, Response> {
+    admin(&s, &h).await?;
+    db_blocking(s.db.clone(), move |c| cmd::withdraw_team_impl(c, id)).await?;
+    s.server.broadcast_refresh(None); 
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+async fn api_withdraw_player(State(s): State<AppState>, h: HeaderMap, AxumPath(id): AxumPath<i64>) -> Result<Json<serde_json::Value>, Response> {
+    admin(&s, &h).await?;
+    db_blocking(s.db.clone(), move |c| cmd::withdraw_player_impl(c, id)).await?;
+    s.server.broadcast_refresh(None); 
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
 #[derive(Deserialize)] struct UpdateBody { patch: cmd::TournamentPatch, #[serde(default)] reset: Option<String> }
-async fn api_plan(State(s): State<AppState>, h: HeaderMap, AxumPath(id): AxumPath<i64>, Json(v): Json<serde_json::Value>)
-    -> Result<Json<serde_json::Value>, Response>
-{
+async fn api_plan(State(s): State<AppState>, h: HeaderMap, AxumPath(id): AxumPath<i64>, Json(v): Json<serde_json::Value>) -> Result<Json<serde_json::Value>, Response> {
     admin(&s, &h).await?;
     let patch: cmd::TournamentPatch = serde_json::from_value(v.get("patch").cloned().unwrap_or(serde_json::json!({})))
         .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()).into_response())?;
-    let c = s.db.lock().map_err(lerr)?;
-    ok(cmd::plan_tournament_update_impl(&c, id, &patch).map_err(cerr)?)
+    let res = db_blocking(s.db.clone(), move |c| cmd::plan_tournament_update_impl(c, id, &patch)).await?;
+    ok(res)
 }
-async fn api_update(State(s): State<AppState>, h: HeaderMap, AxumPath(id): AxumPath<i64>, Json(b): Json<UpdateBody>)
-    -> Result<Json<serde_json::Value>, Response>
-{
+async fn api_update(State(s): State<AppState>, h: HeaderMap, AxumPath(id): AxumPath<i64>, Json(b): Json<UpdateBody>) -> Result<Json<serde_json::Value>, Response> {
     admin(&s, &h).await?;
-    let c = s.db.lock().map_err(lerr)?;
-    let t = cmd::update_tournament_impl(&c, id, b.patch, b.reset).map_err(cerr)?;
-    drop(c); s.server.broadcast_refresh(Some(id)); ok(t)
+    let res = db_blocking(s.db.clone(), move |c| cmd::update_tournament_impl(c, id, b.patch, b.reset)).await?;
+    s.server.broadcast_refresh(Some(id)); 
+    ok(res)
 }
-
 async fn api_start(State(s): State<AppState>, h: HeaderMap, AxumPath(id): AxumPath<i64>) -> Result<Json<serde_json::Value>, Response> {
     admin(&s, &h).await?;
-    let c = s.db.lock().map_err(lerr)?;
-    let m = cmd::start_tournament_impl(&c, id).map_err(cerr)?;
-    drop(c); s.server.broadcast_refresh(Some(id)); ok(m)
+    let res = db_blocking(s.db.clone(), move |c| cmd::start_tournament_impl(c, id)).await?;
+    s.server.broadcast_refresh(Some(id)); 
+    ok(res)
 }
 async fn api_next_round(State(s): State<AppState>, h: HeaderMap, AxumPath(id): AxumPath<i64>) -> Result<Json<serde_json::Value>, Response> {
     admin(&s, &h).await?;
-    let c = s.db.lock().map_err(lerr)?;
-    let m = cmd::next_round_impl(&c, id).map_err(cerr)?;
-    drop(c); s.server.broadcast_refresh(Some(id)); ok(m)
+    let res = db_blocking(s.db.clone(), move |c| cmd::next_round_impl(c, id)).await?;
+    s.server.broadcast_refresh(Some(id)); 
+    ok(res)
 }
-async fn api_restart(State(s): State<AppState>, h: HeaderMap, AxumPath(id): AxumPath<i64>, Json(v): Json<serde_json::Value>)
-    -> Result<Json<serde_json::Value>, Response>
-{
+async fn api_restart(State(s): State<AppState>, h: HeaderMap, AxumPath(id): AxumPath<i64>, Json(v): Json<serde_json::Value>) -> Result<Json<serde_json::Value>, Response> {
     admin(&s, &h).await?;
     let shuffle = v.get("shuffle_seed").and_then(|x| x.as_bool()).unwrap_or(false);
-    let c = s.db.lock().map_err(lerr)?;
-    cmd::restart_tournament_impl(&c, id, shuffle).map_err(cerr)?;
-    drop(c); s.server.broadcast_refresh(Some(id)); Ok(Json(serde_json::json!({ "ok": true })))
+    db_blocking(s.db.clone(), move |c| cmd::restart_tournament_impl(c, id, shuffle)).await?;
+    s.server.broadcast_refresh(Some(id)); 
+    Ok(Json(serde_json::json!({ "ok": true })))
 }
 async fn api_delete(State(s): State<AppState>, h: HeaderMap, AxumPath(id): AxumPath<i64>) -> Result<Json<serde_json::Value>, Response> {
     admin(&s, &h).await?;
-    let c = s.db.lock().map_err(lerr)?;
-    cmd::delete_tournament_impl(&c, id).map_err(cerr)?;
-    drop(c); s.server.broadcast_refresh(None); Ok(Json(serde_json::json!({ "ok": true })))
+    db_blocking(s.db.clone(), move |c| cmd::delete_tournament_impl(c, id)).await?;
+    s.server.broadcast_refresh(None); 
+    Ok(Json(serde_json::json!({ "ok": true })))
 }
 async fn api_remove_team(State(s): State<AppState>, h: HeaderMap, AxumPath(id): AxumPath<i64>) -> Result<Json<serde_json::Value>, Response> {
     admin(&s, &h).await?;
-    let c = s.db.lock().map_err(lerr)?;
-    cmd::remove_team_impl(&c, id).map_err(cerr)?;
-    drop(c); s.server.broadcast_refresh(None); Ok(Json(serde_json::json!({ "ok": true })))
+    db_blocking(s.db.clone(), move |c| cmd::remove_team_impl(c, id)).await?;
+    s.server.broadcast_refresh(None); 
+    Ok(Json(serde_json::json!({ "ok": true })))
 }
 async fn api_remove_player(State(s): State<AppState>, h: HeaderMap, AxumPath(id): AxumPath<i64>) -> Result<Json<serde_json::Value>, Response> {
     admin(&s, &h).await?;
-    let c = s.db.lock().map_err(lerr)?;
-    cmd::remove_player_impl(&c, id).map_err(cerr)?;
-    drop(c); s.server.broadcast_refresh(None); Ok(Json(serde_json::json!({ "ok": true })))
+    db_blocking(s.db.clone(), move |c| cmd::remove_player_impl(c, id)).await?;
+    s.server.broadcast_refresh(None); 
+    Ok(Json(serde_json::json!({ "ok": true })))
 }
-async fn api_assign(State(s): State<AppState>, h: HeaderMap, AxumPath(id): AxumPath<i64>, Json(v): Json<serde_json::Value>)
-    -> Result<Json<serde_json::Value>, Response>
-{
+async fn api_assign(State(s): State<AppState>, h: HeaderMap, AxumPath(id): AxumPath<i64>, Json(v): Json<serde_json::Value>) -> Result<Json<serde_json::Value>, Response> {
     admin(&s, &h).await?;
     let table = v.get("table_no").and_then(|x| x.as_i64())
         .ok_or_else(|| (StatusCode::BAD_REQUEST, "table_no obrigatório").into_response())?;
-    let c = s.db.lock().map_err(lerr)?;
-    cmd::assign_table_impl(&c, id, table).map_err(cerr)?;
-    drop(c); s.server.broadcast_refresh(None); Ok(Json(serde_json::json!({ "ok": true })))
+    db_blocking(s.db.clone(), move |c| cmd::assign_table_impl(c, id, table)).await?;
+    s.server.broadcast_refresh(None); 
+    Ok(Json(serde_json::json!({ "ok": true })))
 }
 async fn api_unassign(State(s): State<AppState>, h: HeaderMap, AxumPath(id): AxumPath<i64>) -> Result<Json<serde_json::Value>, Response> {
     admin(&s, &h).await?;
-    let c = s.db.lock().map_err(lerr)?;
-    cmd::unassign_table_impl(&c, id).map_err(cerr)?;
-    drop(c); s.server.broadcast_refresh(None); Ok(Json(serde_json::json!({ "ok": true })))
+    db_blocking(s.db.clone(), move |c| cmd::unassign_table_impl(c, id)).await?;
+    s.server.broadcast_refresh(None); 
+    Ok(Json(serde_json::json!({ "ok": true })))
 }
 async fn api_start_match(State(s): State<AppState>, h: HeaderMap, AxumPath(id): AxumPath<i64>) -> Result<Json<serde_json::Value>, Response> {
     admin(&s, &h).await?;
-    let c = s.db.lock().map_err(lerr)?;
-    cmd::start_match_impl(&c, id).map_err(cerr)?;
-    drop(c); s.server.broadcast_refresh(None); Ok(Json(serde_json::json!({ "ok": true })))
+    db_blocking(s.db.clone(), move |c| cmd::start_match_impl(c, id)).await?;
+    s.server.broadcast_refresh(None); 
+    Ok(Json(serde_json::json!({ "ok": true })))
 }
-async fn api_result(State(s): State<AppState>, h: HeaderMap, AxumPath(id): AxumPath<i64>, Json(v): Json<serde_json::Value>)
-    -> Result<Json<serde_json::Value>, Response>
-{
+async fn api_result(State(s): State<AppState>, h: HeaderMap, AxumPath(id): AxumPath<i64>, Json(v): Json<serde_json::Value>) -> Result<Json<serde_json::Value>, Response> {
     admin(&s, &h).await?;
     let input = cmd::RegisterResultInput {
         match_id: id,
-        result_type: field(&v, "result_type")?.to_string(),
+        result_type: v.get("result_type").and_then(|x| x.as_str()).unwrap_or("manual").to_string(),
         winner: v.get("winner").and_then(|x| x.as_str()).map(|s| s.to_string()),
         score_a: v.get("score_a").and_then(|x| x.as_u64()).map(|x| x as u32),
         score_b: v.get("score_b").and_then(|x| x.as_u64()).map(|x| x as u32),
+        sets: v.get("sets").and_then(|x| serde_json::from_value(x.clone()).ok()),
     };
-    let c = s.db.lock().map_err(lerr)?;
-    cmd::register_result_impl(&c, input).map_err(cerr)?;
-    drop(c); s.server.broadcast_refresh(None); Ok(Json(serde_json::json!({ "ok": true })))
+    db_blocking(s.db.clone(), move |c| cmd::register_result_impl(c, input)).await?;
+    s.server.broadcast_refresh(None); 
+    Ok(Json(serde_json::json!({ "ok": true })))
 }
 async fn api_revert(State(s): State<AppState>, h: HeaderMap, AxumPath(id): AxumPath<i64>) -> Result<Json<serde_json::Value>, Response> {
     admin(&s, &h).await?;
-    let c = s.db.lock().map_err(lerr)?;
-    cmd::revert_result_impl(&c, id).map_err(cerr)?;
-    drop(c); s.server.broadcast_refresh(None); Ok(Json(serde_json::json!({ "ok": true })))
+    db_blocking(s.db.clone(), move |c| cmd::revert_result_impl(c, id)).await?;
+    s.server.broadcast_refresh(None); 
+    Ok(Json(serde_json::json!({ "ok": true })))
 }
-
 async fn ws_handler(State(s): State<AppState>, ws: WebSocketUpgrade) -> Response {
     ws.on_upgrade(move |sock| handle_ws(sock, s))
 }
@@ -352,6 +381,114 @@ async fn handle_ws(mut sock: WebSocket, state: AppState) {
                 }
                 Some(Ok(Message::Ping(p))) => { if sock.send(Message::Pong(p)).await.is_err() { break; } }
                 Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
+                _ => {}
+            }
+        }
+    }
+}
+
+use axum::routing::put;
+
+async fn api_list_tables(State(s): State<AppState>, AxumPath(tid): AxumPath<i64>) -> Result<Json<serde_json::Value>, Response> {
+    let res = db_blocking(s.db.clone(), move |c| cmd::list_tables_impl(c, tid)).await?;
+    ok(res)
+}
+
+async fn api_create_table(State(s): State<AppState>, h: HeaderMap, Json(input): Json<cmd::CreateTableInput>) -> Result<Json<serde_json::Value>, Response> {
+    admin(&s, &h).await?;
+    let res = db_blocking(s.db.clone(), move |c| cmd::create_table_impl(c, input)).await?;
+    s.server.broadcast_refresh(None);
+    ok(res)
+}
+
+async fn api_update_table(State(s): State<AppState>, h: HeaderMap, AxumPath(id): AxumPath<i64>, Json(input): Json<cmd::UpdateTableInput>) -> Result<Json<serde_json::Value>, Response> {
+    admin(&s, &h).await?;
+    let res = db_blocking(s.db.clone(), move |c| cmd::update_table_impl(c, id, input)).await?;
+    s.server.broadcast_refresh(None);
+    ok(res)
+}
+
+async fn api_delete_table(State(s): State<AppState>, h: HeaderMap, AxumPath(id): AxumPath<i64>) -> Result<Json<serde_json::Value>, Response> {
+    admin(&s, &h).await?;
+    db_blocking(s.db.clone(), move |c| cmd::delete_table_impl(c, id)).await?;
+    s.server.broadcast_refresh(None);
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+async fn api_auto_assign(State(s): State<AppState>, h: HeaderMap, AxumPath(tid): AxumPath<i64>) -> Result<Json<serde_json::Value>, Response> {
+    admin(&s, &h).await?;
+    let res = db_blocking(s.db.clone(), move |c| cmd::auto_assign_next_impl(c, tid)).await?;
+    s.server.broadcast_refresh(Some(tid));
+    Ok(Json(serde_json::to_value(res).unwrap_or_default()))
+}
+
+async fn api_generate_pin(State(s): State<AppState>, h: HeaderMap, AxumPath(table_id): AxumPath<i64>, Json(v): Json<serde_json::Value>) -> Result<Json<serde_json::Value>, Response> {
+    admin(&s, &h).await?;
+    let duration = v.get("duration_secs").and_then(|x| x.as_u64()).unwrap_or(3600);
+    let pin = db_blocking(s.db.clone(), move |c| cmd::generate_referee_pin_impl(c, table_id, duration)).await?;
+    Ok(Json(serde_json::json!({ "pin": pin, "table_id": table_id })))
+}
+
+async fn api_referee_submit(State(s): State<AppState>, Json(input): Json<cmd::RefereeSubmitInput>) -> Result<Json<serde_json::Value>, Response> {
+    // Referee endpoint does NOT require admin auth - the PIN is the auth
+    db_blocking(s.db.clone(), move |c| cmd::submit_referee_result_impl(c, input)).await?;
+    s.server.broadcast_refresh(None);
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+async fn api_tv_dashboard(State(s): State<AppState>, AxumPath(tid): AxumPath<i64>) -> Result<Json<serde_json::Value>, Response> {
+    // Public endpoint - no auth required for the big screen
+    let res = db_blocking(s.db.clone(), move |c| cmd::tv_dashboard_impl(c, tid)).await?;
+    ok(res)
+}
+
+/// WebSocket endpoint for the TV dashboard - pushes updates every time a match finishes.
+async fn ws_tv_handler(State(s): State<AppState>, AxumPath(tid): AxumPath<i64>, ws: WebSocketUpgrade) -> Response {
+    ws.on_upgrade(move |sock| handle_tv_ws(sock, s, tid))
+}
+
+async fn handle_tv_ws(mut sock: WebSocket, state: AppState, tid: i64) {
+    let mut rx = state.server.subscribe_events();
+    // Send initial dashboard
+    if let Ok(Ok(dash)) = {
+        let db = state.db.clone();
+        tokio::task::spawn_blocking(move || {
+            let c = db.lock().map_err(|_| "lock".to_string())?;
+            cmd::tv_dashboard_impl(&c, tid).map_err(|e| e.to_string())
+        }).await
+    } {
+        let _ = sock.send(Message::Text(serde_json::to_string(&dash).unwrap_or_default().into())).await;
+    }
+    
+    loop {
+        tokio::select! {
+            ev = rx.recv() => match ev {
+                Ok(e) => {
+                    // Only push updates relevant to this tournament
+                    let relevant = match &e {
+                        crate::server::state::ServerEvent::Refresh { tournament_id } => {
+                            tournament_id.is_none() || *tournament_id == Some(tid)
+                        }
+                    };
+                    if !relevant { continue; }
+                    
+                    // Send fresh dashboard
+                    let db = state.db.clone();
+                    if let Ok(dash) = tokio::task::spawn_blocking(move || {
+                        let c = db.lock().map_err(|_| "lock")?;
+                        cmd::tv_dashboard_impl(&c, tid).map_err(|e| e.to_string())
+                    }).await.map_err(|e| e.to_string()) {
+                        if let Ok(json) = serde_json::to_string(&dash) {
+                            if sock.send(Message::Text(json.into())).await.is_err() { break; }
+                        }
+                    }
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(_) => break,
+            },
+            inc = sock.recv() => match inc {
+                Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
+                Some(Ok(Message::Ping(p))) => { if sock.send(Message::Pong(p)).await.is_err() { break; } }
                 _ => {}
             }
         }

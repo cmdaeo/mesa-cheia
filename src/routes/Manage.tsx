@@ -25,6 +25,8 @@ import FormatSimulator from "../components/FormatSimulator";
 import ScoringPanel from "../components/ScoringPanel";
 import { toast } from "../lib/toast";
 import { useAuth } from "../lib/auth";
+import { Coins, Star, Ban, Zap } from "lucide-react";
+import { tauriApi } from "../lib/api";
 
 type SortKey = "seed" | "name" | "wins" | "games" | "members";
 type FilterKey = "all" | "complete" | "short" | "named";
@@ -1080,3 +1082,84 @@ function TeamDrawer({ team, size, hasGames, onClose, onSave }: {
     </div>
   );
 }
+
+// Adiciona imports:
+import { Layers, Table2, KeyRound } from "lucide-react";
+import TableManager from "../components/TableManager";
+import PipelineBuilder from "../components/PipelineBuilder";
+import type { StageConfig, PriorityCriterion } from "../lib/types";
+
+// Adiciona estados:
+const [pipeline, setPipeline] = useState<StageConfig[]>([]);
+const [priorityRules, setPriorityRules] = useState<PriorityCriterion[]>([
+  { type: "by_stage_importance" },
+  { type: "by_round_descending" },
+]);
+
+// Carrega o pipeline ao abrir:
+useEffect(() => {
+  api.getTournamentPipeline(tid).then(setPipeline).catch(() => setPipeline([]));
+}, [tid]);
+
+// Adiciona secções novas (depois da secção "Zona de risco"):
+<section className="surface-card rounded-xl overflow-hidden">
+  <TableManager tournamentId={tid} onAutoAssign={refresh} />
+</section>
+
+{t?.has_pipeline || pipeline.length > 0 ? (
+  <PipelineBuilder
+    tournamentId={tid}
+    stages={pipeline}
+    priorityRules={priorityRules}
+    onUpdated={() => {
+      api.getTournamentPipeline(tid).then(setPipeline);
+      refresh();
+    }}
+  />
+) : (
+  <section className="surface-card rounded-xl overflow-hidden">
+    <div className="px-4 py-2.5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-3"
+      style={{ background: "color-mix(in oklab, var(--violet) 8%, var(--bg-subtle))" }}>
+      <span className="flex items-center gap-2 text-xs font-bold" style={{ color: "var(--violet)" }}>
+        <Layers size={14} /> Pipeline Multi-Stage
+      </span>
+      <button onClick={() => setPipeline([{
+        name: "Qualificatórias",
+        format: mode as GameMode,
+        team_size: size,
+        team_formation: { type: "register_all", draw_order: "shuffle" },
+        advancement: { type: "top_n", count: 4, tiebreakers: ["wins", "point_diff"] },
+        scheduling: { conditions: [], logic: "all", enabled: false },
+        match_priority: 100,
+      }])} className="btn btn-go h-7 text-[10px]">
+        <Plus size={11} /> Criar Pipeline
+      </button>
+    </div>
+    <div className="p-4 text-xs text-[var(--text-secondary)] leading-snug">
+      <p className="mb-2">Um pipeline permite criar torneios compostos. Exemplo:</p>
+      <ul className="space-y-1 list-disc pl-4 text-[11px]">
+        <li><b>Stage 0:</b> FFA com 22 jogadores → avançam Top 4</li>
+        <li><b>Stage 1:</b> 2v2 Knockout com os 4 classificados → avança equipa vencedora</li>
+        <li><b>Stage 2:</b> 11v11 Final com os 2 vencedores + 9 aleatórios dos eliminados</li>
+      </ul>
+    </div>
+  </section>
+)}
+
+// Adiciona botão de substituição na lista de equipas (para cada membro):
+{x.members.map((m) => (
+  <span key={m.player_id} className="px-2 py-0.5 rounded text-[11px] font-medium surface-subtle flex items-center gap-1">
+    {m.name}
+    <button onClick={() => handleSubstitute(x.team.id, m.player_id, m.name)}
+      className="opacity-40 hover:opacity-100 transition" title="Substituir">
+      <UserPlus size={9} />
+    </button>
+  </span>
+))}
+
+// Adiciona botão de withdraw na equipa:
+<button onClick={() => handleWithdraw(x.team.id)}
+  className="w-8 h-8 rounded-md grid place-items-center text-[var(--text-muted)] hover:text-[var(--brass)] hover:bg-[color-mix(in_oklab,var(--brass)_12%,transparent)] transition disabled:opacity-30"
+  title="Retirar equipa (mantém histórico)">
+  <UserX size={14} />
+</button>

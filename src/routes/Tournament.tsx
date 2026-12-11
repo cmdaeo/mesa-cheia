@@ -25,6 +25,86 @@ type View = "list" | "bracket";
 type Filter = "all" | "draft" | "pending" | "playing" | "finished";
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
+// Update the Match Card rendering in Tournament.tsx:
+
+// 1. Fetch table names if needed, or map them from a joined state.
+// Assuming you have a `tables` state or can derive `table_name` from the match.
+
+function Card({ m, byId, isAdmin, onAssign, onUnassign, onStart, onRevert, onScore }: any) {
+  const [table, setTable] = useState("");
+  const ready = m.team_a_id > 0 && !!m.team_b_id && m.team_b_id > 0;
+  const bye = m.result_type === "bye" || m.result_type === "knockout_bye";
+  const w = m.status === "finished" ? (m.score_a! > m.score_b! ? "a" : m.score_b! > m.score_a! ? "b" : "draw") : null;
+  
+  const canAssign = isAdmin && m.status === "draft" && ready;
+  const canStart = isAdmin && m.status === "pending";
+  const canScore = isAdmin && m.status === "playing" && ready;
+  const canRevert = isAdmin && m.status === "finished" && !bye;
+
+  // Determine display status
+  let displayStatus = m.status === "draft" ? "Sem mesa" : 
+                      m.status === "pending" ? "À espera" : 
+                      m.status === "playing" ? "A jogar" : "Terminado";
+  if (m.result_type === "forfeit") displayStatus = "Forfeit";
+  if (m.result_type === "withdrawal") displayStatus = "Desistência";
+  if (bye) displayStatus = "Isento";
+
+  return (
+    <div className={`bracket-card ${m.status === "playing" ? "is-live" : ""} ${!ready && !bye ? "is-void" : ""}`}>
+      <div className="flex justify-between items-center gap-2 px-2.5 py-1.5 border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[9px] font-mono uppercase tracking-widest">
+        <span className="font-bold flex items-center gap-1">
+          <Table2 size={10} />
+          {m.table_no > 0 ? `Mesa ${String(m.table_no).padStart(2, "0")}` : "Sem mesa"}
+        </span>
+        <div className="flex items-center gap-1.5">
+          <span style={{ color: statusHue(m.status) }} className="font-bold">{displayStatus}</span>
+          {canRevert && (
+            <button onClick={() => onRevert(m.id)} className="text-[var(--text-muted)] hover:text-[var(--clay)] transition" title="Reverter resultado">
+              <Undo2 size={12} />
+            </button>
+          )}
+        </div>
+      </div>
+      
+      <Slot name={m.team_a_id > 0 ? teamShort(byId.get(m.team_a_id), m.team_a_id) : "A definir"} 
+            score={m.score_a} win={w === "a"} lose={w === "b"} blank={m.team_a_id <= 0} />
+      <div className="border-t border-[var(--border-subtle)]" />
+      <Slot name={bye ? "Isento (bye)" : m.team_b_id && m.team_b_id > 0 ? teamShort(byId.get(m.team_b_id), m.team_b_id) : "A definir"}
+            score={m.score_b} win={w === "b"} lose={w === "a"} blank={!bye && (!m.team_b_id || m.team_b_id <= 0)} />
+
+      {canScore && (
+        <div className="p-2 border-t border-[var(--border-subtle)]">
+          <button onClick={() => onScore(m)} className="btn btn-solid w-full h-8">Lançar resultado</button>
+        </div>
+      )}
+      {canAssign && (
+        <form onSubmit={(e) => { e.preventDefault(); const n = parseInt(table, 10); if (n > 0) { onAssign(m.id, n); setTable(""); } }}
+          className="p-2 border-t border-[var(--border-subtle)] flex gap-1.5">
+          <input type="number" min="1" placeholder="Nº" value={table} onChange={(e) => setTable(e.target.value)}
+            className="w-16 h-8 px-2 text-xs font-mono rounded border border-[var(--border-strong)] bg-[var(--bg-canvas)] focus:outline-none" />
+          <button type="submit" disabled={!table || parseInt(table, 10) <= 0} className="btn btn-wine flex-1 h-8">Atribuir mesa</button>
+        </form>
+      )}
+      {canStart && (
+        <div className="p-2 border-t border-[var(--border-subtle)] flex gap-1.5">
+          <button onClick={() => onUnassign(m.id)} className="btn h-8 px-2.5" title="Retirar mesa"><Undo2 size={12} /></button>
+          <button onClick={() => onStart(m.id)} className="btn btn-go flex-1 h-8"><Play size={12} /> Iniciar</button>
+        </div>
+      )}
+      {!ready && !bye && (
+        <div className="px-2.5 py-1.5 border-t border-[var(--border-subtle)] text-[9px] font-mono uppercase tracking-wider text-[var(--text-muted)]">
+          Aguarda apuramento
+        </div>
+      )}
+      {(m.result_type === "forfeit" || m.result_type === "withdrawal") && (
+        <div className="px-2.5 py-1.5 border-t border-[var(--border-subtle)] text-[9px] font-mono uppercase tracking-wider text-[var(--clay)]">
+          {m.result_type === "forfeit" ? "Forfeit aplicado" : "Desistência registada"}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function Tournament() {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -674,3 +754,105 @@ function Line({ name, score, win, muted, near }: { name: string; score: number |
     </div>
   );
 }
+
+// Adiciona imports no topo:
+import { KeyRound, Zap, UserX, UserPlus } from "lucide-react";
+import RefereePinModal from "../components/RefereePinModal";
+import PenaltyModal from "../components/PenaltyModal";
+import type { TableConfig } from "../lib/types";
+
+// Adiciona estados:
+const [tables, setTables] = useState<TableConfig[]>([]);
+const [pinTable, setPinTable] = useState<TableConfig | null>(null);
+const [showPenalty, setShowPenalty] = useState(false);
+
+// Adiciona ao refresh():
+const tbls = await api.listTables(tid).catch(() => []);
+setTables(tbls);
+
+// Adiciona handlers:
+async function handleAutoAssign() {
+  try {
+    const r = await api.autoAssignNext(tid);
+    if (r) toast.success(`Jogo #${r[0]} → Mesa #${r[1]}`);
+    else toast.info("Nenhum jogo disponível para auto-atribuir");
+    refresh();
+  } catch (e) {
+    toast.error(e instanceof Error ? e.message : String(e));
+  }
+}
+
+async function handleWithdraw(teamId: number) {
+  if (!window.confirm("Retirar esta equipa? Os jogos futuros ficam marcados como desistência, mas o histórico mantém-se.")) return;
+  try {
+    await api.withdrawTeam(teamId);
+    toast.success("Equipa retirada");
+    refresh();
+  } catch (e) {
+    toast.error(e instanceof Error ? e.message : String(e));
+  }
+}
+
+async function handleSubstitute(teamId: number, oldPlayerId: number, currentName: string) {
+  const newName = prompt(`Substituir "${currentName}" por (novo nome):`, "");
+  if (!newName?.trim()) return;
+  try {
+    await api.substitutePlayer(teamId, oldPlayerId, newName.trim());
+    toast.success("Jogador substituído (histórico preservado)");
+    refresh();
+  } catch (e) {
+    toast.error(e instanceof Error ? e.message : String(e));
+  }
+}
+
+// Adiciona botões na barra de ações do AppShell:
+{isAdmin && tables.length > 0 && (
+  <button onClick={handleAutoAssign} className="btn" title="Auto-atribuir próxima mesa">
+    <Zap size={14} /> <span className="hidden sm:inline">Auto</span>
+  </button>
+)}
+{isAdmin && (
+  <button onClick={() => setShowPenalty(true)} className="btn" title="Aplicar penalização">
+    <UserX size={14} /> <span className="hidden sm:inline">Penalizar</span>
+  </button>
+)}
+
+// Adiciona botões no drawer de equipa (dentro do Plantel):
+{drawer.members.map((m) => (
+  <div key={m.player_id} className="flex items-center gap-1.5">
+    <span className="px-2.5 py-1 rounded-md text-xs font-medium surface-subtle flex-1 truncate">
+      {m.name}
+    </span>
+    <button onClick={() => handleSubstitute(drawer.team.id, m.player_id, m.name)}
+      className="w-7 h-7 rounded grid place-items-center text-[var(--text-muted)] hover:text-[var(--azure)] hover:bg-[color-mix(in_oklab,var(--azure)_12%,transparent)]"
+      title="Substituir jogador (preserva histórico)">
+      <UserPlus size={12} />
+    </button>
+  </div>
+))}
+
+{/* Adiciona botões de PIN nas mesas (no header do card de jogo): */}
+{isAdmin && m.table_no > 0 && m.status === "playing" && (() => {
+  const table = tables.find((t) => t.display_order === m.table_no || t.name === `Mesa ${m.table_no}`);
+  if (!table) return null;
+  return (
+    <button onClick={() => setPinTable(table)}
+      className="w-6 h-6 rounded grid place-items-center text-[var(--text-muted)] hover:text-[var(--wine)] hover:bg-[color-mix(in_oklab,var(--wine)_12%,transparent)]"
+      title="Gerar PIN de árbitro para esta mesa">
+      <KeyRound size={11} />
+    </button>
+  );
+})()}
+
+{/* Modais no fundo do return: */}
+{pinTable && (
+  <RefereePinModal table={pinTable} onClose={() => setPinTable(null)} />
+)}
+{showPenalty && (
+  <PenaltyModal
+    teams={teams}
+    players={players}
+    onClose={() => setShowPenalty(false)}
+    onApplied={refresh}
+  />
+)}

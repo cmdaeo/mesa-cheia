@@ -1,8 +1,21 @@
+// src/lib/domain.ts
 import {
   TEAM_SIZE_MAX,
-  type GameMode, type Match, type Player, type ScoringConfig, type TeamWithPlayers,
+  type GameMode,
+  type Match,
+  type Pairing,
+  type DrawOrder,
+  type Player,
+  type ScoringConfig,
+  type TableConfig,
+  type TeamWithPlayers,
+  type Tiebreaker,
 } from "./types";
 import { pointsOf, sortPlayersBy, sortTeamsBy } from "./scoring";
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  MODE METADATA
+// ═══════════════════════════════════════════════════════════════════════════
 
 export interface ModeMeta {
   id: GameMode;
@@ -65,6 +78,73 @@ export const isLeague = (m: string) => m === "league";
 export const usesManualRounds = (m: string) => !isClosed(m);
 export const sizeBounds = (m: string) => ({ min: modeMeta(m).minSize, max: modeMeta(m).maxSize });
 
+// ═══════════════════════════════════════════════════════════════════════════
+//  FASE 3: PAIRING & DRAW ORDER HELPERS
+// ═══════════════════════════════════════════════════════════════════════════
+
+export const PAIRINGS: Array<{ id: Pairing; label: string; hint: string; icon: string }> = [
+  { id: "level", label: "Por Nível (Suíço)", hint: "Quem ganha joga com quem ganha.", icon: "📊" },
+  { id: "random", label: "Aleatório", hint: "Sorteio puro a cada ronda.", icon: "🎲" },
+  { id: "mexicano", label: "Mexicano", hint: "1º+4º vs 2º+3º. Máxima competitividade.", icon: "🇲🇽" },
+  { id: "americano", label: "Americano", hint: "Parcerias otimizadas para rodar com todos.", icon: "🇺🇸" },
+];
+
+export const DRAW_ORDERS: Array<{ id: DrawOrder; label: string; hint: string; icon: string }> = [
+  { id: "shuffle", label: "Sorteio (Seed)", hint: "Reproduzível com a mesma seed.", icon: "🔀" },
+  { id: "arrival", label: "Chegada", hint: "Agrupa pela ordem de inscrição.", icon: "📥" },
+  { id: "pots", label: "Potes", hint: "1 de cada pote por equipa (ex: 1 forte + 1 fraco).", icon: "🏺" },
+  { id: "seeded", label: "Seeding Manual", hint: "Ordena pelo 'Pote' definido no jogador.", icon: "🌱" },
+];
+
+export function pairingMeta(p: Pairing) {
+  return PAIRINGS.find((x) => x.id === p) ?? PAIRINGS[0];
+}
+
+export function drawOrderMeta(d: DrawOrder) {
+  return DRAW_ORDERS.find((x) => x.id === d) ?? DRAW_ORDERS[0];
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  FASE 5: TIEBREAKER HELPERS
+// ═══════════════════════════════════════════════════════════════════════════
+
+export const TIEBREAKERS: Array<{ id: Tiebreaker; label: string; hint: string }> = [
+  { id: "point_diff", label: "Diferença de Pontos", hint: "PF - PA (clássico)." },
+  { id: "points_for", label: "Pontos Marcados", hint: "Total de pontos a favor." },
+  { id: "points_against", label: "Pontos Sofridos", hint: "Menos é melhor." },
+  { id: "wins", label: "Vitórias", hint: "Número total de vitórias." },
+  { id: "head_to_head", label: "Confronto Direto", hint: "Resultado entre os empatados." },
+  { id: "buchholz", label: "Buchholz (SOS)", hint: "Soma dos pontos dos adversários." },
+];
+
+export function tiebreakerMeta(t: Tiebreaker) {
+  return TIEBREAKERS.find((x) => x.id === t) ?? TIEBREAKERS[0];
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  FASE 4: TABLE TAGS HELPERS
+// ═══════════════════════════════════════════════════════════════════════════
+
+export const TABLE_TAG_PRESETS = [
+  { id: "finals_only", label: "Apenas Finais", color: "var(--wine)" },
+  { id: "final_capable", label: "Capaz p/ Finais", color: "var(--brass)" },
+  { id: "semi_capable", label: "Capaz p/ Meias", color: "var(--azure)" },
+  { id: "small_only", label: "Apenas Pequenas", color: "var(--violet)" },
+  { id: "not_for_finals", label: "Não p/ Finais", color: "var(--clay)" },
+];
+
+export function tableTagLabel(tag: string): string {
+  return TABLE_TAG_PRESETS.find((t) => t.id === tag)?.label ?? tag;
+}
+
+export function tableTagColor(tag: string): string {
+  return TABLE_TAG_PRESETS.find((t) => t.id === tag)?.color ?? "var(--text-secondary)";
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  TEAMS & MATCHES
+// ═══════════════════════════════════════════════════════════════════════════
+
 export const teamLabel = (t?: TeamWithPlayers | null, id?: number | null): string => {
   if (!t) return id && id > 0 ? `Equipa #${id}` : "A definir";
   if (t.team.name?.trim()) return t.team.name;
@@ -85,7 +165,9 @@ export const diff = (t: { points_for: number; points_against: number }) => t.poi
 
 export const sortTeams = (teams: TeamWithPlayers[], mode: string, scoring: ScoringConfig) =>
   sortTeamsBy(teams, scoring, mode);
+
 export const sortPlayers = (players: Player[], scoring: ScoringConfig) => sortPlayersBy(players, scoring);
+
 export const standingsValue = (t: { wins: number; draws: number; losses: number }, mode: string, s: ScoringConfig) =>
   mode === "league" || s.victory === "points" ? pointsOf(s, t) : t.wins;
 
@@ -173,11 +255,16 @@ export function formatWarnings(mode: string, participants: number, teamSize: num
   return out;
 }
 
+// ═══════════════════════════════════════════════════════════════════════════
+//  FORMATTING
+// ═══════════════════════════════════════════════════════════════════════════
+
 export const formatElapsed = (seconds: number) => {
   const s = Math.max(0, Math.floor(seconds));
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
   return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}` : `${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}`;
 };
+
 export const formatClock = (d: Date) => d.toLocaleTimeString("pt-PT", { hour: "2-digit", minute: "2-digit" });
 export const formatDate = (ts: number) => new Date(ts * 1000).toLocaleDateString("pt-PT", { day: "2-digit", month: "short", year: "numeric" });
 export const formatDateTime = (ts: number) => new Date(ts * 1000).toLocaleString("pt-PT", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
@@ -186,6 +273,7 @@ export const formatDay = (ts: number) => new Date(ts * 1000).toLocaleDateString(
 export const STATUS_LABEL: Record<string, string> = {
   draft: "Sem mesa", pending: "À espera", playing: "A jogar", finished: "Terminado",
 };
+
 export const statusHue = (s: string) =>
   s === "playing" ? "var(--felt)" : s === "pending" ? "var(--brass)" : s === "finished" ? "var(--text-muted)" : "var(--text-secondary)";
 

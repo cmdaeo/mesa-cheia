@@ -449,3 +449,28 @@ function Toggle({ label, on, onClick, icon, hue }: { label: string; on: boolean;
     </button>
   );
 }
+
+// Substitui o refresh() por esta versão que usa o endpoint TvDashboard:
+const refresh = useCallback(async () => {
+  try {
+    const [tt, ms, ts, ps, dash] = await Promise.all([
+      api.getTournament(tid),
+      api.listMatches(tid),
+      api.listTeams(tid),
+      api.listPlayers(tid),
+      api.getTvDashboard(tid).catch(() => null),
+    ]);
+    setT(tt); setMatches(ms); setTeams(ts); setPlayers(ps);
+    if (dash) {
+      // Usa nomes de mesas do dashboard (suporta mesas nomeadas)
+      setMatches((prev) => prev.map((m) => {
+        const view = dash.active_matches.find((v) => v.match_id === m.id)
+          ?? dash.up_next.find((v) => v.match_id === m.id);
+        return view ? { ...m, table_name: view.table_name } : m;
+      }));
+    }
+    setError(null);
+  } catch (e) {
+    setError(e instanceof Error ? e.message : String(e));
+  } finally { setLoading(false); }
+}, [tid]);
