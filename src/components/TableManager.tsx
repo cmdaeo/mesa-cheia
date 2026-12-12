@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { Plus, Trash2, Tag, RefreshCw, Loader2, GripVertical } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { Plus, Trash2, Tag, RefreshCw, Loader2, ChevronUp, ChevronDown } from "lucide-react";
 import { api } from "../lib/api";
 import type { TableConfig } from "../lib/types";
 import { toast } from "../lib/toast";
@@ -24,7 +24,7 @@ export default function TableManager({ tournamentId, onAutoAssign }: Props) {
   const [newName, setNewName] = useState("");
   const [newTags, setNewTags] = useState<string[]>([]);
 
-  const refresh = async () => {
+  const refresh = useCallback(async () => {
     try {
       const list = await api.listTables(tournamentId);
       setTables(list.sort((a, b) => a.display_order - b.display_order));
@@ -33,9 +33,11 @@ export default function TableManager({ tournamentId, onAutoAssign }: Props) {
     } finally {
       setLoading(false);
     }
-  };
+  }, [tournamentId]);
 
-  useEffect(() => { refresh(); }, [tournamentId]);
+  useEffect(() => {
+    refresh();
+  }, [refresh]);
 
   async function createTable(e: React.FormEvent) {
     e.preventDefault();
@@ -65,6 +67,25 @@ export default function TableManager({ tournamentId, onAutoAssign }: Props) {
     try {
       await api.deleteTable(id);
       toast.success("Mesa apagada");
+      refresh();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function moveTable(idx: number, dir: -1 | 1) {
+    const target = idx + dir;
+    if (target < 0 || target >= tables.length) return;
+    const current = tables[idx];
+    const swapWith = tables[target];
+    setBusy(`move-${current.id}`);
+    try {
+      await Promise.all([
+        api.updateTable(current.id, { display_order: swapWith.display_order }),
+        api.updateTable(swapWith.id, { display_order: current.display_order }),
+      ]);
       refresh();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
@@ -107,25 +128,57 @@ export default function TableManager({ tournamentId, onAutoAssign }: Props) {
 
   return (
     <div className="surface-card rounded-xl overflow-hidden">
-      <div className="px-4 py-2.5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-3"
-        style={{ background: "color-mix(in oklab, var(--wine) 8%, var(--bg-subtle))" }}>
+      <div
+        className="px-4 py-2.5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-3"
+        style={{ background: "color-mix(in oklab, var(--wine) 8%, var(--bg-subtle))" }}
+      >
         <span className="flex items-center gap-2 text-xs font-bold" style={{ color: "var(--wine)" }}>
           <Tag size={14} /> Mesas & Atribuição Automática
         </span>
-        <button onClick={handleAutoAssign} disabled={busy === "auto"} className="btn btn-go h-8">
+        <button type="button" onClick={handleAutoAssign} disabled={busy === "auto"} className="btn btn-go h-8">
           {busy === "auto" ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />}
           Auto-Atribuir Próximo
         </button>
       </div>
 
       <div className="p-4 space-y-3">
-        <form onSubmit={createTable} className="flex gap-2 flex-wrap">
-          <input value={newName} onChange={(e) => setNewName(e.target.value)}
-            placeholder="Nome da mesa (ex: Campo Central)" className="field flex-1 min-w-[200px]" />
-          <button type="submit" disabled={busy === "create" || !newName.trim()} className="btn btn-solid">
-            {busy === "create" ? <Loader2 size={13} className="animate-spin" /> : <Plus size={13} />}
-            Criar
-          </button>
+        <form onSubmit={createTable} className="space-y-2">
+          <div className="flex gap-2 flex-wrap">
+            <input
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+              placeholder="Nome da mesa (ex: Campo Central)"
+              className="field flex-1 min-w-[200px]"
+            />
+            <button type="submit" disabled={busy === "create" || !newName.trim()} className="btn btn-solid">
+              {busy === "create" ? <Loader2 size={13} className="animate-spin" /> : <Plus size={13} />}
+              Criar
+            </button>
+          </div>
+          {newName.trim().length > 0 && (
+            <div className="flex flex-wrap gap-1">
+              {TAG_PRESETS.map((tag) => {
+                const active = newTags.includes(tag.id);
+                return (
+                  <button
+                    key={tag.id}
+                    type="button"
+                    onClick={() =>
+                      setNewTags((prev) => (active ? prev.filter((x) => x !== tag.id) : [...prev, tag.id]))
+                    }
+                    className="h-6 px-2 rounded text-[10px] font-bold border transition"
+                    style={{
+                      background: active ? `color-mix(in oklab, ${tag.color} 20%, transparent)` : "transparent",
+                      borderColor: active ? tag.color : "var(--border-subtle)",
+                      color: active ? tag.color : "var(--text-muted)",
+                    }}
+                  >
+                    {tag.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </form>
 
         {loading ? (
@@ -136,14 +189,38 @@ export default function TableManager({ tournamentId, onAutoAssign }: Props) {
           </div>
         ) : (
           <div className="space-y-2">
-            {tables.map((t) => (
+            {tables.map((t, idx) => (
               <div key={t.id} className="rounded-lg surface-subtle p-3">
                 <div className="flex items-center gap-2 mb-2">
-                  <GripVertical size={14} className="text-[var(--text-muted)]" />
+                  <div className="flex flex-col gap-0.5 text-[var(--text-muted)]">
+                    <button
+                      type="button"
+                      onClick={() => moveTable(idx, -1)}
+                      disabled={idx === 0 || !!busy}
+                      aria-label="Mover mesa para cima"
+                      className="hover:text-[var(--text-primary)] disabled:opacity-30"
+                    >
+                      <ChevronUp size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => moveTable(idx, 1)}
+                      disabled={idx === tables.length - 1 || !!busy}
+                      aria-label="Mover mesa para baixo"
+                      className="hover:text-[var(--text-primary)] disabled:opacity-30"
+                    >
+                      <ChevronDown size={13} />
+                    </button>
+                  </div>
                   <span className="font-bold text-sm flex-1 truncate">{t.name}</span>
                   <span className="text-[10px] font-mono text-[var(--text-muted)]">#{t.display_order}</span>
-                  <button onClick={() => deleteTable(t.id)} disabled={busy === `del-${t.id}`}
-                    className="w-7 h-7 rounded grid place-items-center text-[var(--text-muted)] hover:text-[var(--clay)] hover:bg-[color-mix(in_oklab,var(--clay)_12%,transparent)] transition disabled:opacity-30">
+                  <button
+                    type="button"
+                    onClick={() => deleteTable(t.id)}
+                    disabled={busy === `del-${t.id}`}
+                    aria-label={`Apagar ${t.name}`}
+                    className="w-7 h-7 rounded grid place-items-center text-[var(--text-muted)] hover:text-[var(--clay)] hover:bg-[color-mix(in_oklab,var(--clay)_12%,transparent)] transition disabled:opacity-30"
+                  >
                     <Trash2 size={13} />
                   </button>
                 </div>
@@ -151,14 +228,18 @@ export default function TableManager({ tournamentId, onAutoAssign }: Props) {
                   {TAG_PRESETS.map((tag) => {
                     const active = t.tags.includes(tag.id);
                     return (
-                      <button key={tag.id} onClick={() => toggleTag(t.id, tag.id, !active)}
+                      <button
+                        key={tag.id}
+                        type="button"
+                        onClick={() => toggleTag(t.id, tag.id, !active)}
                         disabled={busy === `tag-${t.id}`}
                         className="h-6 px-2 rounded text-[10px] font-bold border transition disabled:opacity-40"
                         style={{
                           background: active ? `color-mix(in oklab, ${tag.color} 20%, transparent)` : "transparent",
                           borderColor: active ? tag.color : "var(--border-subtle)",
                           color: active ? tag.color : "var(--text-muted)",
-                        }}>
+                        }}
+                      >
                         {tag.label}
                       </button>
                     );

@@ -1,15 +1,21 @@
 // src/lib/types.ts
-// ═══════════════════════════════════════════════════════════════════════════
-//  MESA CHEIA - Tipos TypeScript (production-ready)
-//  Espelha 100% do backend Rust (Fases 1-6)
-// ═══════════════════════════════════════════════════════════════════════════
+// ===========================================================================
+//  MESA CHEIA - Tipos TypeScript (synced 100% with commands.rs & server.rs)
+// ===========================================================================
 
-// ─────────────────────────────────────────────────────────────────────────
+// ---------------------------------------------------------------------------
 //  ENUMS BASE
-// ─────────────────────────────────────────────────────────────────────────
+// ---------------------------------------------------------------------------
 
 /** Formato do torneio (5 modos clássicos) */
-export type GameMode = "fixed_pairs" | "random_once" | "rotating" | "knockout" | "league";
+export type GameMode =
+  | "fixed_pairs"
+  | "random_once"
+  | "rotating"
+  | "knockout"
+  | "league";
+
+export type TournamentModeStr = GameMode;
 
 /** Unidade da contagem lançada no jogo */
 export type ScoreUnit = "team" | "player";
@@ -21,17 +27,20 @@ export type ScoreMode = "free" | "race" | "split";
 export type Victory = "wins" | "points" | "rounds";
 
 /** Nível de reset ao aplicar alterações */
-export type ResetLevel = "none" | "matches" | "roster";
+export type ResetLevel = "none" | "matches" | "full";
 
 /** Estado do torneio */
-export type TournamentStatus = "registration" | "running" | "finished" | "aborted";
+export type TournamentStatus = "registration" | "running" | "finished";
 
 /** Estado de uma partida */
 export type MatchStatus = "draft" | "pending" | "playing" | "finished";
 
-// ─────────────────────────────────────────────────────────────────────────
+/** Estado de um stage no pipeline */
+export type StageStatus = "pending" | "running" | "finished";
+
+// ---------------------------------------------------------------------------
 //  FASE 3: PAIRING & DRAW ORDER AVANÇADOS
-// ─────────────────────────────────────────────────────────────────────────
+// ---------------------------------------------------------------------------
 
 /** Algoritmo de emparelhamento */
 export type Pairing = "level" | "random" | "mexicano" | "americano";
@@ -39,9 +48,15 @@ export type Pairing = "level" | "random" | "mexicano" | "americano";
 /** Ordem de formação das equipas */
 export type DrawOrder = "shuffle" | "arrival" | "pots" | "seeded";
 
-// ─────────────────────────────────────────────────────────────────────────
+/** Tipo de restrição/preferência entre jogadores */
+export type PlayerPrefType = "must_play_with" | "must_not_play_with";
+
+/** Alvo de penalização */
+export type PenaltyTargetType = "team" | "player";
+
+// ---------------------------------------------------------------------------
 //  FASE 5: TIEBREAKERS
-// ─────────────────────────────────────────────────────────────────────────
+// ---------------------------------------------------------------------------
 
 /** Critérios de desempate (ordenáveis em cadeia) */
 export type Tiebreaker =
@@ -52,20 +67,20 @@ export type Tiebreaker =
   | "head_to_head"
   | "buchholz";
 
-// ─────────────────────────────────────────────────────────────────────────
+// ---------------------------------------------------------------------------
 //  CONSTANTES
-// ─────────────────────────────────────────────────────────────────────────
+// ---------------------------------------------------------------------------
 
 export const TEAM_SIZE_MIN = 1;
 export const TEAM_SIZE_MAX = 11;
 export const SCORE_MAX = 999;
 export const POINTS_MAX = 99;
 
-// ─────────────────────────────────────────────────────────────────────────
+// ---------------------------------------------------------------------------
 //  CONFIGURAÇÃO DE SCORING
-// ─────────────────────────────────────────────────────────────────────────
+// ---------------------------------------------------------------------------
 
-export interface ScoringConfig {
+export interface Scoring {
   unit: ScoreUnit;
   mode: ScoreMode;
   /** Alvo do jogo: primeiro a chegar (race) ou total a dividir (split) */
@@ -79,13 +94,14 @@ export interface ScoringConfig {
   target_wins: number;
 }
 
-export type ScoringPatch = Partial<ScoringConfig>;
+export type ScoringConfig = Scoring;
+export type ScoringPatch = Partial<Scoring>;
 
-// ─────────────────────────────────────────────────────────────────────────
+// ---------------------------------------------------------------------------
 //  FASE 3: COMPORTAMENTO & SORTEIO
-// ─────────────────────────────────────────────────────────────────────────
+// ---------------------------------------------------------------------------
 
-export interface BehaviorConfig {
+export interface BehaviorView {
   pairing: Pairing;
   repeat_partners: boolean;
   repeat_opponents: boolean;
@@ -97,11 +113,12 @@ export interface BehaviorConfig {
   draw_order: DrawOrder;
 }
 
-export type BehaviorPatch = Partial<BehaviorConfig>;
+export type BehaviorConfig = BehaviorView;
+export type BehaviorPatch = Partial<BehaviorView>;
 
-// ─────────────────────────────────────────────────────────────────────────
+// ---------------------------------------------------------------------------
 //  PRESETS
-// ─────────────────────────────────────────────────────────────────────────
+// ---------------------------------------------------------------------------
 
 export interface Preset {
   id: string;
@@ -110,71 +127,78 @@ export interface Preset {
   mode: GameMode;
   registration: "teams" | "individual";
   team_size: number;
-  scoring: ScoringConfig;
+  scoring: Scoring;
   description: string;
 }
 
-// ─────────────────────────────────────────────────────────────────────────
-//  TORNEIOS
-// ─────────────────────────────────────────────────────────────────────────
+// ---------------------------------------------------------------------------
+//  TORNEIOS (TournamentView / CreateTournamentInput / TournamentPatch / UpdatePlan)
+// ---------------------------------------------------------------------------
 
-export interface Tournament {
+export interface TournamentView {
   id: number;
   preset_id: string;
   name: string;
   mode: GameMode;
   status: TournamentStatus;
-  config_json: string;
+  team_size: number;
+  tables_count: number;
+  turns: number;
+  scoring: Scoring;
+  behavior: BehaviorView;
+  tiebreakers: Tiebreaker[];
+  current_round: number;
+  total_rounds: number;
   created_at: number;
   finished_at: number | null;
   seed: number;
-  /** true se o torneio tem pipeline multi-stage */
-  has_pipeline: boolean;
 }
+
+export type Tournament = TournamentView;
 
 export interface TournamentConfig {
   team_size: number;
   target_wins: number;
-  scoring: ScoringConfig;
-  behavior?: BehaviorConfig;
+  scoring: Scoring;
+  behavior: BehaviorView;
 }
 
 export interface CreateTournamentInput {
   preset_id: string;
   name: string;
   mode?: GameMode;
-  target_wins?: number;
   team_size?: number;
+  tables_count?: number;
+  turns?: number;
   scoring?: ScoringPatch;
-  extra_config?: Record<string, unknown>;
+  behavior?: BehaviorPatch;
+  tiebreakers?: Tiebreaker[];
+  seed?: number;
 }
 
 export interface TournamentPatch {
   name?: string;
   mode?: GameMode;
   team_size?: number;
-  target_wins?: number;
+  tables_count?: number;
+  turns?: number;
   scoring?: ScoringPatch;
-  extra_config?: Record<string, unknown>;
+  behavior?: BehaviorPatch;
+  tiebreakers?: Tiebreaker[];
 }
 
 export interface UpdatePlan {
-  reset: ResetLevel;
-  reasons: string[];
-  matches_lost: number;
-  finished_lost: number;
-  teams_lost: number;
-  players_kept: number;
-  structural: boolean;
-  new_mode: GameMode;
-  new_team_size: number;
+  will_reset: boolean;
+  reset_scope: ResetLevel;
+  reason: string;
+  changed_fields: string[];
 }
 
-// ─────────────────────────────────────────────────────────────────────────
-//  PLAYERS & TEAMS
-// ─────────────────────────────────────────────────────────────────────────
+// ---------------------------------------------------------------------------
+//  PLAYERS & TEAMS (PlayerView / PlayerPrefView / TeamView / TeamMemberView)
+// ---------------------------------------------------------------------------
 
-export interface Player {
+export interface PlayerView {
   id: number;
   tournament_id: number;
   name: string;
@@ -183,103 +207,124 @@ export interface Player {
   draws: number;
   points_for: number;
   points_against: number;
+  points: number;
   /** Pote de seeding (1-99, maior = melhor) */
   pot: number;
   /** Pontos de penalização administrativos */
   penalty_points: number;
+  withdrawn: boolean;
 }
 
-export interface Team {
+export type Player = PlayerView;
+
+export interface PlayerPrefView {
+  player_id: number;
+  pref_type: PlayerPrefType;
+  target_id: number;
+}
+
+export type PlayerPreference = PlayerPrefView;
+
+export interface TeamMemberView {
+  player_id: number;
+  name: string;
+  slot: number;
+  withdrawn: boolean;
+}
+
+export type TeamMember = TeamMemberView;
+
+export interface TeamView {
   id: number;
   tournament_id: number;
   name: string | null;
+  display_name: string;
   player_a_id: number;
   player_b_id: number | null;
+  members: TeamMemberView[];
   round_formed: number | null;
   wins: number;
   losses: number;
   draws: number;
   points_for: number;
   points_against: number;
-  /** Pontos de penalização administrativos */
+  points: number;
   penalty_points: number;
+  withdrawn: boolean;
 }
 
-export interface TeamMember {
-  player_id: number;
-  name: string;
-  slot: number;
+export type Team = TeamView;
+
+// ---------------------------------------------------------------------------
+//  MATCHES (SetScore / MatchView / RegisterResultInput)
+// ---------------------------------------------------------------------------
+
+export interface SetScore {
+  a: number;
+  b: number;
 }
 
-export interface TeamWithPlayers {
-  team: Team;
-  members: TeamMember[];
-}
-
-// ─────────────────────────────────────────────────────────────────────────
-//  MATCHES
-// ─────────────────────────────────────────────────────────────────────────
-
-export interface Match {
+export interface MatchView {
   id: number;
   tournament_id: number;
   round: number;
   table_no: number;
+  table_id: number | null;
+  table_name: string | null;
   bracket_position: number | null;
   team_a_id: number;
   team_b_id: number | null;
+  team_a_name: string;
+  team_b_name: string;
   score_a: number | null;
   score_b: number | null;
-  /** "manual" | "forfeit" | "bye" | "withdrawal" | "referee" | null */
+  /** "manual" | "wo_a" | "wo_b" | "forfeit_a" | "forfeit_b" | "bye" | null */
   result_type: string | null;
   status: MatchStatus;
   started_at: number | null;
   finished_at: number | null;
   assigned_at: number | null;
-  /** JSON de sets (ex: "[[11,9],[8,11],[11,7]]" para BO3) */
-  sets_json: string | null;
-  /** ID do stage (null = torneio simples single-stage) */
+  sets: SetScore[];
+  stage: string;
   stage_id: number | null;
 }
 
-// ─────────────────────────────────────────────────────────────────────────
-//  FASE 6: PIPELINE DECLARATIVO (Multi-Stage Tournaments)
-// ─────────────────────────────────────────────────────────────────────────
+export type Match = MatchView;
 
-/** Configuração completa de um stage */
-export interface StageConfig {
-  name: string;
-  format: GameMode;
-  team_size: number;
-  team_formation: TeamFormationRule;
-  advancement: AdvancementRule;
-  scoring_override?: ScoringConfig | null;
-  scheduling: SchedulingPolicy;
-  /** 0 = mais prioritário (finais); 100 = grupos */
-  match_priority: number;
+export interface RegisterResultInput {
+  match_id: number;
+  result_type?: "manual" | "wo_a" | "wo_b" | "forfeit_a" | "forfeit_b" | (string & {});
+  winner?: string | null;
+  score_a?: number | null;
+  score_b?: number | null;
+  sets?: SetScore[] | null;
 }
+
+// ---------------------------------------------------------------------------
+//  FASE 6: PIPELINE DECLARATIVO (Multi-Stage Tournaments)
+// ---------------------------------------------------------------------------
 
 /** Como se formam as equipas num stage */
 export type TeamFormationRule =
   | { type: "register_all"; draw_order: DrawOrder }
   | {
-    type: "promote_top_n";
-    from_stage_index: number;
-    count: number;
-    tiebreakers: Tiebreaker[];
-    draw_order: DrawOrder;
-  }
+      type: "promote_top_n";
+      from_stage_index: number;
+      count: number;
+      tiebreakers: Tiebreaker[];
+      draw_order: DrawOrder;
+    }
   | {
-    type: "winners_plus_fill";
-    from_stage_index: number;
-    target_team_size: number;
-    fill_from: FillPool;
-  }
+      type: "winners_plus_fill";
+      from_stage_index: number;
+      target_team_size: number;
+      fill_from: FillPool;
+    }
   | {
-    type: "consolation_from_losers";
-    from_stage_index: number;
-    count?: number;
-  }
+      type: "consolation_from_losers";
+      from_stage_index: number;
+      count?: number;
+    }
   | { type: "manual" };
 
 /** De onde vêm os jogadores para preencher uma equipa */
@@ -295,16 +340,6 @@ export type AdvancementRule =
   | { type: "winning_team" }
   | { type: "none" };
 
-// ─────────────────────────────────────────────────────────────────────────
-//  FASE 6: POLÍTICA DE SCHEDULING (descanso entre jogos)
-// ─────────────────────────────────────────────────────────────────────────
-
-export interface SchedulingPolicy {
-  conditions: ReadinessCondition[];
-  logic: ConditionLogic;
-  enabled: boolean;
-}
-
 export type ConditionLogic = "all" | "any";
 
 export type ReadinessCondition =
@@ -315,18 +350,16 @@ export type ReadinessCondition =
   | { type: "manual_approval_required" }
   | { type: "exclude_tables"; table_ids: number[] };
 
+export interface SchedulingPolicy {
+  conditions: ReadinessCondition[];
+  logic: ConditionLogic;
+  enabled: boolean;
+}
+
 export interface ReadinessReport {
   ready: boolean;
   blocking: string[];
   waiting_for: string | null;
-}
-
-// ─────────────────────────────────────────────────────────────────────────
-//  FASE 6: PRIORIDADES DE ATRIBUIÇÃO DE MESAS
-// ─────────────────────────────────────────────────────────────────────────
-
-export interface MatchPriorityRule {
-  criteria: PriorityCriterion[];
 }
 
 export type PriorityCriterion =
@@ -336,11 +369,36 @@ export type PriorityCriterion =
   | { type: "by_team_idle_time_descending" }
   | { type: "by_manual_override" };
 
-// ─────────────────────────────────────────────────────────────────────────
-//  FASE 4: MESAS NOMEADAS & LIVE EVENT
-// ─────────────────────────────────────────────────────────────────────────
+export interface StageConfig {
+  name: string;
+  format: GameMode;
+  team_size: number;
+  team_formation: TeamFormationRule;
+  advancement: AdvancementRule;
+  scoring_override?: Scoring | null;
+  scheduling: SchedulingPolicy;
+  /** 0 = mais prioritário (finais); 100 = grupos */
+  match_priority: number;
+}
 
-export interface TableConfig {
+export interface StageView extends StageConfig {
+  id: number;
+  tournament_id: number;
+  stage_index: number;
+  status: StageStatus;
+}
+
+export interface PipelineView {
+  tournament_id: number;
+  stages: StageView[];
+  priority_rules: PriorityCriterion[];
+}
+
+// ---------------------------------------------------------------------------
+//  FASE 4: MESAS NOMEADAS, AUTO-ASSIGN, ÁRBITRO & TV DASHBOARD
+// ---------------------------------------------------------------------------
+
+export interface Table {
   id: number;
   tournament_id: number;
   name: string;
@@ -349,6 +407,8 @@ export interface TableConfig {
   is_active: boolean;
   display_order: number;
 }
+
+export type TableConfig = Table;
 
 export interface CreateTableInput {
   tournament_id: number;
@@ -364,9 +424,28 @@ export interface UpdateTableInput {
   display_order?: number;
 }
 
-// ─────────────────────────────────────────────────────────────────────────
-//  FASE 4: TV DASHBOARD (Big Screen)
-// ─────────────────────────────────────────────────────────────────────────
+export interface RefereeSubmitInput {
+  pin: string;
+  score_a: number;
+  score_b: number;
+  sets?: SetScore[] | null;
+}
+
+export interface AutoAssignItem {
+  match_id: number;
+  table_id: number;
+  table_name: string;
+}
+
+export interface AutoAssignSkipped {
+  match_id: number;
+  reason: string;
+}
+
+export interface AutoAssignReport {
+  assigned: AutoAssignItem[];
+  skipped: AutoAssignSkipped[];
+}
 
 export interface TvMatchView {
   match_id: number;
@@ -407,27 +486,28 @@ export interface TvDashboard {
   free_tables: number;
 }
 
-// ─────────────────────────────────────────────────────────────────────────
+// ---------------------------------------------------------------------------
 //  FASE 5: PENALIDADES & PROMOÇÃO
-// ─────────────────────────────────────────────────────────────────────────
+// ---------------------------------------------------------------------------
 
 export interface ApplyPenaltyInput {
-  entity: "team" | "player";
-  entity_id: number;
+  tournament_id: number;
+  target_type: PenaltyTargetType;
+  target_id: number;
   /** negativo = deduzir; positivo = adicionar */
   points: number;
-  reason: string;
+  reason?: string | null;
 }
 
 export interface PromoteToKnockoutInput {
   tournament_id: number;
   top_per_group: number;
-  tiebreakers: Tiebreaker[];
+  tiebreakers?: Tiebreaker[];
 }
 
-// ─────────────────────────────────────────────────────────────────────────
+// ---------------------------------------------------------------------------
 //  AUDITORIA & REMOTO
-// ─────────────────────────────────────────────────────────────────────────
+// ---------------------------------------------------------------------------
 
 export interface AuditEntry {
   id: number;
@@ -441,102 +521,133 @@ export interface AuditEntry {
 
 export interface RemoteInfo {
   running: boolean;
-  ip: string | null;
   port: number | null;
+  ip: string;
+  url: string | null;
   has_password: boolean;
 }
 
-// ─────────────────────────────────────────────────────────────────────────
-//  MESA API - Contrato completo (Tauri + HTTP)
-// ─────────────────────────────────────────────────────────────────────────
-
-// Adiciona isto ao teu src/lib/types.ts (substitui o MesaApi existente)
+// ---------------------------------------------------------------------------
+//  MESA API - Contrato unificado (Tauri IPC + HTTP LAN)
+// ---------------------------------------------------------------------------
 
 export interface MesaApi {
-  // ── Core ──
+  // Core
   listPresets(): Promise<Preset[]>;
-  createTournament(input: CreateTournamentInput): Promise<Tournament>;
-  getTournament(id: number): Promise<Tournament>;
-  listTournaments(): Promise<Tournament[]>;
+  createTournament(input: CreateTournamentInput): Promise<TournamentView>;
+  getTournament(id: number): Promise<TournamentView>;
+  listTournaments(): Promise<TournamentView[]>;
   deleteTournament(id: number): Promise<void>;
 
-  // ── Updates & Planning ──
+  // Updates & Planning
   planTournamentUpdate(id: number, patch: TournamentPatch): Promise<UpdatePlan>;
-  updateTournament(id: number, patch: TournamentPatch, reset?: ResetLevel): Promise<Tournament>;
+  updateTournament(
+    id: number,
+    patch: TournamentPatch,
+    reset?: "matches" | "full" | null,
+  ): Promise<TournamentView>;
 
-  // ── Players ──
-  addPlayer(tournamentId: number, name: string): Promise<Player>;
-  listPlayers(tournamentId: number): Promise<Player[]>;
+  // Players & Preferences
+  addPlayer(tournamentId: number, name: string): Promise<PlayerView>;
+  listPlayers(tournamentId: number): Promise<PlayerView[]>;
   removePlayer(playerId: number): Promise<void>;
   withdrawPlayer(playerId: number): Promise<void>;
+  setPlayerPot(playerId: number, pot: number): Promise<void>;
+  listPlayerPreferences(tournamentId: number): Promise<PlayerPrefView[]>;
+  setPlayerPreference(
+    playerId: number,
+    prefType: PlayerPrefType,
+    targetId: number,
+  ): Promise<void>;
+  removePlayerPreference(
+    playerId: number,
+    prefType: PlayerPrefType | string,
+    targetId: number,
+  ): Promise<void>;
 
-  // ── Teams ──
-  addTeam(tournamentId: number, playerNames: string[], teamName?: string | null): Promise<TeamWithPlayers>;
-  addTeamPair(tournamentId: number, a: string, b: string): Promise<TeamWithPlayers>;
-  updateTeam(teamId: number, name?: string | null, playerNames?: string[] | null): Promise<TeamWithPlayers>;
-  listTeams(tournamentId: number): Promise<TeamWithPlayers[]>;
+  // Teams & Penalties
+  addTeam(
+    tournamentId: number,
+    playerNames: string[],
+    teamName?: string | null,
+  ): Promise<TeamView>;
+  addTeamPair(
+    tournamentId: number,
+    playerAName: string,
+    playerBName: string,
+    teamName?: string | null,
+  ): Promise<TeamView>;
+  updateTeam(
+    teamId: number,
+    name?: string | null,
+    playerNames?: string[] | null,
+  ): Promise<TeamView>;
+  listTeams(tournamentId: number): Promise<TeamView[]>;
   removeTeam(teamId: number): Promise<void>;
   withdrawTeam(teamId: number): Promise<void>;
-  substitutePlayer(teamId: number, oldPlayerId: number, newPlayerName: string): Promise<TeamWithPlayers>;
+  substitutePlayer(
+    teamId: number,
+    oldPlayerId: number,
+    newPlayerName: string,
+  ): Promise<TeamView>;
+  applyPenalty(input: ApplyPenaltyInput): Promise<void>;
 
-  // ── Match Lifecycle ──
-  listMatches(tournamentId: number): Promise<Match[]>;
-  startTournament(tournamentId: number): Promise<Match[]>;
-  nextRound(tournamentId: number): Promise<Match[]>;
+  // Match Lifecycle
+  listMatches(tournamentId: number): Promise<MatchView[]>;
+  startTournament(id: number): Promise<TournamentView>;
+  nextRound(id: number): Promise<TournamentView>;
+  restartTournament(id: number, shuffleSeed?: boolean): Promise<void>;
   registerResult(
-    matchId: number,
-    resultType: string,
-    scoreA?: number,
-    scoreB?: number,
-    winner?: "a" | "b",
-    sets?: [number, number][]
+    matchIdOrInput: number | RegisterResultInput,
+    resultType?: string,
+    scoreA?: number | null,
+    scoreB?: number | null,
+    winner?: string | null,
+    sets?: SetScore[] | [number, number][] | null,
   ): Promise<void>;
   revertResult(matchId: number): Promise<void>;
   assignTable(matchId: number, tableNo: number): Promise<void>;
   unassignTable(matchId: number): Promise<void>;
   startMatch(matchId: number): Promise<void>;
-  restartTournament(tournamentId: number, shuffleSeed: boolean): Promise<void>;
 
-  // ── Fase 3: Player Preferences & Pots ──
-  setPlayerPot(playerId: number, pot: number): Promise<void>;
-  setPlayerPreference(
-    playerId: number,
-    prefType: "must_play_with" | "must_not_play_with",
-    targetId: number
-  ): Promise<void>;
-  removePlayerPreference(playerId: number, prefType: string, targetId: number): Promise<void>;
-
-  // ── Fase 4: Tables & Live Event ──
-  listTables(tournamentId: number): Promise<TableConfig[]>;
-  createTable(tournamentId: number, input: CreateTableInput): Promise<TableConfig>;
-  updateTable(tableId: number, input: UpdateTableInput): Promise<TableConfig>;
+  // Tables, Auto-Assign, Referee PINs & TV Dashboard
+  listTables(tournamentId: number): Promise<Table[]>;
+  createTable(
+    tidOrInput: number | CreateTableInput,
+    input?: CreateTableInput,
+  ): Promise<Table>;
+  updateTable(tableId: number, input: UpdateTableInput): Promise<Table>;
   deleteTable(tableId: number): Promise<void>;
-  autoAssignNext(tournamentId: number): Promise<[number, number] | null>;
+  autoAssignNext(tournamentId: number): Promise<AutoAssignReport>;
   generateRefereePin(tableId: number, durationSecs?: number): Promise<string>;
-  submitRefereeResult(pin: string, matchId: number, scoreA: number, scoreB: number): Promise<void>;
+  submitRefereeResult(
+    pinOrInput: string | RefereeSubmitInput,
+    scoreA?: number,
+    scoreB?: number,
+    sets?: SetScore[] | [number, number][] | null,
+  ): Promise<void>;
+  tvDashboard(tournamentId: number): Promise<TvDashboard>;
   getTvDashboard(tournamentId: number): Promise<TvDashboard>;
 
-  // ── Fase 5: Penalties & Promotion ──
-  applyPenalty(input: ApplyPenaltyInput): Promise<void>;
+  // Promotion & Multi-Stage Pipeline
+  promoteToKnockout(input: PromoteToKnockoutInput): Promise<number[]>;
   promoteToKnockoutCmd(input: PromoteToKnockoutInput): Promise<number[]>;
-
-  // ── Fase 6: Pipeline Declarativo ──
   setTournamentPipeline(
     tournamentId: number,
     stages: StageConfig[],
-    priorityRules: PriorityCriterion[]
+    priorityRules?: PriorityCriterion[] | null,
   ): Promise<void>;
-  getTournamentPipeline(tournamentId: number): Promise<StageConfig[]>;
+  getTournamentPipeline(tournamentId: number): Promise<PipelineView>;
   advanceStage(tournamentId: number, stageIndex: number): Promise<number[]>;
   checkTeamReadiness(teamId: number, stageId: number): Promise<ReadinessReport>;
 
-  // ── Exports & Utils ──
+  // Exports, Backups & Audit Log
   exportTournamentCsv(tournamentId: number): Promise<string>;
   exportTournamentJson(tournamentId: number): Promise<string>;
   manualBackup(): Promise<string>;
   listAuditLog(limit?: number): Promise<AuditEntry[]>;
 
-  // ── Remote Server ──
+  // Remote LAN Server & Admin Auth
   startRemoteServer(port?: number): Promise<RemoteInfo>;
   stopRemoteServer(): Promise<void>;
   getRemoteInfo(): Promise<RemoteInfo>;
@@ -544,70 +655,18 @@ export interface MesaApi {
   hasAdminPassword(): Promise<boolean>;
   me(): Promise<{ role: string }>;
   sessionInfo(): Promise<{ ip: string; has_password: boolean }>;
-  login(password: string): Promise<{ token: string }>;
+  login(password: string): Promise<{ token: string; ok?: boolean }>;
   logout(): Promise<void>;
 }
 
-// ─────────────────────────────────────────────────────────────────────────
-//  UTILITÁRIOS DE PARSING
-// ─────────────────────────────────────────────────────────────────────────
+// ---------------------------------------------------------------------------
+//  UTILITÁRIOS DE NORMALIZAÇÃO
+// ---------------------------------------------------------------------------
 
-/** Lê o config_json e devolve a régua já normalizada. Compatível com torneios antigos. */
-export function getTournamentConfig(t: Tournament | null): TournamentConfig {
+/** Devolve o BehaviorView normalizado a partir de TournamentView (ou parcial em preview) */
+export function getBehaviorConfig(t: Partial<TournamentView> | null): BehaviorView {
   const mode = t?.mode ?? "fixed_pairs";
-  const closed = mode === "knockout" || mode === "league";
-  const fallback: TournamentConfig = {
-    team_size: 2,
-    target_wins: 10,
-    scoring: {
-      unit: "team",
-      mode: "free",
-      target: 120,
-      allow_draws: mode === "league",
-      win_points: closed ? 3 : 1,
-      draw_points: closed ? 1 : 0,
-      loss_points: 0,
-      victory: "wins",
-      target_wins: 10,
-    },
-  };
-  if (!t?.config_json) return fallback;
-  try {
-    const c = JSON.parse(t.config_json) as Record<string, unknown>;
-    const num = (k: string, d: number) => (typeof c[k] === "number" ? (c[k] as number) : d);
-    const str = (k: string) => (typeof c[k] === "string" ? (c[k] as string) : "");
-    const legacy = str("scoring");
-    const isSueca = legacy === "sueca";
-    const sm = str("score_mode");
-    const scoreMode: ScoreMode =
-      sm === "race" ? "race" : sm === "split" ? "split" : isSueca ? "split" : "free";
-    const vic = str("victory");
-    const victory: Victory = vic === "points" ? "points" : vic === "rounds" ? "rounds" : "wins";
-    const target_wins = num("target_wins", 10);
-    const scoring: ScoringConfig = {
-      unit: str("score_unit") === "player" ? "player" : "team",
-      mode: scoreMode,
-      target: num("score_target", isSueca ? 120 : fallback.scoring.target),
-      allow_draws: typeof c.allow_draws === "boolean" ? c.allow_draws : fallback.scoring.allow_draws,
-      win_points: num("win_points", isSueca ? 1 : fallback.scoring.win_points),
-      draw_points: num("draw_points", isSueca ? 0 : fallback.scoring.draw_points),
-      loss_points: num("loss_points", 0),
-      victory,
-      target_wins,
-    };
-    if (scoring.mode === "split") scoring.unit = "team";
-    if (mode === "knockout") scoring.allow_draws = false;
-    if (closed) scoring.victory = "wins";
-    return { team_size: num("team_size", 2), target_wins, scoring };
-  } catch {
-    return fallback;
-  }
-}
-
-/** Extrai o BehaviorConfig do config_json (com defaults seguros) */
-export function getBehaviorConfig(t: Tournament | null): BehaviorConfig {
-  const mode = t?.mode ?? "fixed_pairs";
-  const fallback: BehaviorConfig = {
+  const fallback: BehaviorView = {
     pairing: "level",
     repeat_partners: false,
     repeat_opponents: false,
@@ -617,23 +676,57 @@ export function getBehaviorConfig(t: Tournament | null): BehaviorConfig {
     revert_any_round: false,
     draw_order: mode === "random_once" ? "shuffle" : "arrival",
   };
-  if (!t?.config_json) return fallback;
-  try {
-    const c = JSON.parse(t.config_json) as Record<string, unknown>;
-    const bool = (k: string, d: boolean) => (typeof c[k] === "boolean" ? (c[k] as boolean) : d);
-    const pairing = (c.pairing as Pairing) ?? fallback.pairing;
-    const draw_order = (c.draw_order as DrawOrder) ?? fallback.draw_order;
-    return {
-      pairing: ["level", "random", "mexicano", "americano"].includes(pairing) ? pairing : fallback.pairing,
-      repeat_partners: bool("repeat_partners", fallback.repeat_partners),
-      repeat_opponents: bool("repeat_opponents", fallback.repeat_opponents),
-      rematch_cooldown: typeof c.rematch_cooldown === "number" ? c.rematch_cooldown : fallback.rematch_cooldown,
-      bye_grants_win: bool("bye_grants_win", fallback.bye_grants_win),
-      late_registration: bool("late_registration", fallback.late_registration),
-      revert_any_round: bool("revert_any_round", fallback.revert_any_round),
-      draw_order: ["shuffle", "arrival", "pots", "seeded"].includes(draw_order) ? draw_order : fallback.draw_order,
-    };
-  } catch {
-    return fallback;
-  }
+  if (!t?.behavior) return fallback;
+  return {
+    pairing: t.behavior.pairing ?? fallback.pairing,
+    repeat_partners: t.behavior.repeat_partners ?? fallback.repeat_partners,
+    repeat_opponents: t.behavior.repeat_opponents ?? fallback.repeat_opponents,
+    rematch_cooldown: t.behavior.rematch_cooldown ?? fallback.rematch_cooldown,
+    bye_grants_win: t.behavior.bye_grants_win ?? fallback.bye_grants_win,
+    late_registration: t.behavior.late_registration ?? fallback.late_registration,
+    revert_any_round: t.behavior.revert_any_round ?? fallback.revert_any_round,
+    draw_order: t.behavior.draw_order ?? fallback.draw_order,
+  };
+}
+
+/** Devolve a configuração de torneio normalizada a partir de TournamentView (ou parcial em preview) */
+export function getTournamentConfig(t: Partial<TournamentView> | null): TournamentConfig {
+  const mode = t?.mode ?? "fixed_pairs";
+  const closed = mode === "knockout" || mode === "league";
+  const behavior = getBehaviorConfig(t);
+  const fallbackScoring: Scoring = {
+    unit: "team",
+    mode: "free",
+    target: 120,
+    allow_draws: mode === "league",
+    win_points: closed ? 3 : 1,
+    draw_points: closed ? 1 : 0,
+    loss_points: 0,
+    victory: "wins",
+    target_wins: 10,
+  };
+  const scoring: Scoring = t?.scoring
+    ? { ...fallbackScoring, ...t.scoring }
+    : fallbackScoring;
+
+  return {
+    team_size: t?.team_size ?? 2,
+    target_wins: scoring.target_wins ?? 10,
+    scoring,
+    behavior,
+  };
+}
+
+/** Extrai pares [scoreA, scoreB] a partir de MatchView.sets */
+export function parseMatchSets(m: Pick<MatchView, "sets">): [number, number][] {
+  if (!Array.isArray(m.sets)) return [];
+  return m.sets
+    .filter(
+      (s): s is SetScore =>
+        typeof s === "object" &&
+        s !== null &&
+        typeof s.a === "number" &&
+        typeof s.b === "number",
+    )
+    .map((s) => [s.a, s.b]);
 }

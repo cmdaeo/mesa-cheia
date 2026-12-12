@@ -34,8 +34,13 @@ export default function ModePlaybook({ mode, teamSize, participants, scoring, co
         style={{ background: `color-mix(in oklab, ${meta.hue} 9%, var(--bg-subtle))` }}
         aria-expanded={open}
       >
-        <span className="w-8 h-8 rounded-lg grid place-items-center text-base shrink-0"
-          style={{ background: `color-mix(in oklab, ${meta.hue} 18%, transparent)`, border: `1px solid color-mix(in oklab, ${meta.hue} 34%, transparent)` }}>
+        <span
+          className="w-8 h-8 rounded-lg grid place-items-center text-base shrink-0"
+          style={{
+            background: `color-mix(in oklab, ${meta.hue} 18%, transparent)`,
+            border: `1px solid color-mix(in oklab, ${meta.hue} 34%, transparent)`,
+          }}
+        >
           {meta.glyph}
         </span>
         <span className="flex-1 min-w-0">
@@ -49,8 +54,14 @@ export default function ModePlaybook({ mode, teamSize, participants, scoring, co
 
       <div className="p-4 grid grid-cols-1 sm:grid-cols-3 gap-2.5">
         {pb.pillars.map((p) => (
-          <div key={p.label} className="rounded-lg p-3"
-            style={{ background: `color-mix(in oklab, ${TONE[p.tone]} 8%, transparent)`, border: `1px solid color-mix(in oklab, ${TONE[p.tone]} 24%, transparent)` }}>
+          <div
+            key={p.label}
+            className="rounded-lg p-3"
+            style={{
+              background: `color-mix(in oklab, ${TONE[p.tone]} 8%, transparent)`,
+              border: `1px solid color-mix(in oklab, ${TONE[p.tone]} 24%, transparent)`,
+            }}
+          >
             <div className="flex items-center gap-1.5 text-[9px] font-mono uppercase tracking-wider mb-1" style={{ color: TONE[p.tone] }}>
               <span>{p.icon}</span>{p.label}
             </div>
@@ -69,7 +80,13 @@ export default function ModePlaybook({ mode, teamSize, participants, scoring, co
                 const a = ACTOR[s.actor];
                 return (
                   <li key={s.title} className="pb-step">
-                    <span className="pb-dot" style={{ background: TONE[a.tone], boxShadow: `0 0 0 4px color-mix(in oklab, ${TONE[a.tone]} 16%, transparent)` }}>
+                    <span
+                      className="pb-dot"
+                      style={{
+                        background: TONE[a.tone],
+                        boxShadow: `0 0 0 4px color-mix(in oklab, ${TONE[a.tone]} 16%, transparent)`,
+                      }}
+                    >
                       {i + 1}
                     </span>
                     <div className="min-w-0 flex-1 pb-3">
@@ -97,7 +114,13 @@ export default function ModePlaybook({ mode, teamSize, participants, scoring, co
             </div>
           </div>
 
-          <div className="rounded-lg p-3" style={{ background: "color-mix(in oklab, var(--brass) 8%, transparent)", border: "1px solid color-mix(in oklab, var(--brass) 26%, transparent)" }}>
+          <div
+            className="rounded-lg p-3"
+            style={{
+              background: "color-mix(in oklab, var(--brass) 8%, transparent)",
+              border: "1px solid color-mix(in oklab, var(--brass) 26%, transparent)",
+            }}
+          >
             <SubTitle>Com os números que tens agora</SubTitle>
             <ul className="space-y-1.5">
               {ex.lines.map((l) => (
@@ -108,8 +131,10 @@ export default function ModePlaybook({ mode, teamSize, participants, scoring, co
               ))}
             </ul>
             {ex.warning && (
-              <p className="mt-2.5 flex items-start gap-2 text-[11px] leading-snug rounded-md px-2.5 py-1.5"
-                style={{ background: "color-mix(in oklab, var(--clay) 12%, transparent)", color: "var(--text-secondary)" }}>
+              <p
+                className="mt-2.5 flex items-start gap-2 text-[11px] leading-snug rounded-md px-2.5 py-1.5"
+                style={{ background: "color-mix(in oklab, var(--clay) 12%, transparent)", color: "var(--text-secondary)" }}
+              >
                 <AlertTriangle size={12} className="shrink-0 mt-0.5" style={{ color: "var(--clay)" }} />
                 <span>{ex.warning}</span>
               </p>

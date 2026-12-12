@@ -42,8 +42,13 @@ export default function ModePicker({ value, onChange, teamSize, participants = 8
             >
               <div className="absolute inset-x-0 top-0 h-[3px]" style={{ background: on ? m.hue : "transparent" }} />
               <div className="flex items-start justify-between gap-2 mb-2">
-                <span className="w-9 h-9 rounded-lg grid place-items-center text-lg shrink-0"
-                  style={{ background: `color-mix(in oklab, ${m.hue} 16%, transparent)`, border: `1px solid color-mix(in oklab, ${m.hue} 32%, transparent)` }}>
+                <span
+                  className="w-9 h-9 rounded-lg grid place-items-center text-lg shrink-0"
+                  style={{
+                    background: `color-mix(in oklab, ${m.hue} 16%, transparent)`,
+                    border: `1px solid color-mix(in oklab, ${m.hue} 32%, transparent)`,
+                  }}
+                >
                   {m.glyph}
                 </span>
                 <span className="chip" style={{ color: on ? m.hue : "var(--text-muted)" }}>
@@ -60,7 +65,9 @@ export default function ModePicker({ value, onChange, teamSize, participants = 8
                 {pb.pillars.slice(1).map((p) => (
                   <div key={p.label} className="flex gap-1.5 text-[10px] leading-snug">
                     <dt className="font-mono uppercase tracking-wider text-[var(--text-muted)] shrink-0 w-[52px]">{p.label}</dt>
-                    <dd className="font-semibold flex-1" style={{ color: on ? "var(--text-primary)" : "var(--text-secondary)" }}>{p.value}</dd>
+                    <dd className="font-semibold flex-1" style={{ color: on ? "var(--text-primary)" : "var(--text-secondary)" }}>
+                      {p.value}
+                    </dd>
                   </div>
                 ))}
               </dl>
@@ -83,7 +90,10 @@ export default function ModePicker({ value, onChange, teamSize, participants = 8
           onClick={() => setCompare((v) => !v)}
           aria-pressed={compare}
           className="rounded-xl p-3.5 border border-dashed text-left transition hover:bg-[var(--bg-subtle)] flex flex-col justify-center gap-1.5"
-          style={{ borderColor: compare ? "var(--azure)" : "var(--border-strong)", background: compare ? "color-mix(in oklab, var(--azure) 8%, transparent)" : "transparent" }}
+          style={{
+            borderColor: compare ? "var(--azure)" : "var(--border-strong)",
+            background: compare ? "color-mix(in oklab, var(--azure) 8%, transparent)" : "transparent",
+          }}
         >
           <Table2 size={18} style={{ color: "var(--azure)" }} />
           <span className="text-sm font-bold" style={{ color: "var(--azure)" }}>
@@ -95,7 +105,11 @@ export default function ModePicker({ value, onChange, teamSize, participants = 8
         </button>
       </div>
 
-      {compare && <div className="animate-rise"><ModeCompare value={value} onPick={disabled ? undefined : onChange} /></div>}
+      {compare && (
+        <div className="animate-rise">
+          <ModeCompare value={value} onPick={disabled ? undefined : onChange} />
+        </div>
+      )}
 
       {scoring && (
         <ModePlaybook mode={value} teamSize={teamSize} participants={participants} scoring={scoring} />

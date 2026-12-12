@@ -1,28 +1,32 @@
 // src/lib/api-http.ts
-// ═══════════════════════════════════════════════════════════════════════════
-//  MESA CHEIA — HTTP API bindings (production-ready)
-//  Espelha 100% dos comandos do backend Rust (Fases 1-6)
-// ═══════════════════════════════════════════════════════════════════════════
+// ===========================================================================
+//  MESA CHEIA - HTTP API bindings (synced 1:1 with server.rs & commands.rs)
+// ===========================================================================
 
 import type {
-  AuditEntry,
   ApplyPenaltyInput,
-  CreateTournamentInput,
+  AuditEntry,
+  AutoAssignReport,
   CreateTableInput,
-  Match,
+  MatchView,
   MesaApi,
-  Player,
+  PipelineView,
+  PlayerPrefType,
+  PlayerPrefView,
+  PlayerView,
   Preset,
   PriorityCriterion,
   PromoteToKnockoutInput,
   ReadinessReport,
+  RefereeSubmitInput,
+  RegisterResultInput,
   RemoteInfo,
-  ResetLevel,
+  SetScore,
   StageConfig,
-  TableConfig,
-  TeamWithPlayers,
-  Tournament,
+  Table,
+  TeamView,
   TournamentPatch,
+  TournamentView,
   TvDashboard,
   UpdatePlan,
   UpdateTableInput,
@@ -30,9 +34,9 @@ import type {
 
 export type { AuditEntry, RemoteInfo } from "./types";
 
-// ═══════════════════════════════════════════════════════════════════════════
+// ===========================================================================
 //  CORE HTTP HELPERS
-// ═══════════════════════════════════════════════════════════════════════════
+// ===========================================================================
 
 const KEY = "mesa_session";
 const getToken = () => localStorage.getItem(KEY);
@@ -47,7 +51,9 @@ async function raw(path: string, opts: RequestInit = {}): Promise<Response> {
   if (t) headers["X-Session"] = t;
   Object.assign(headers, opts.headers || {});
   const r = await fetch(path, { ...opts, headers, credentials: "same-origin" });
-  if (!r.ok) throw new Error((await r.text().catch(() => r.statusText)) || `${r.status}`);
+  if (!r.ok) {
+    throw new Error((await r.text().catch(() => r.statusText)) || `${r.status}`);
+  }
   return r;
 }
 
@@ -57,197 +63,352 @@ async function req<T>(path: string, opts: RequestInit = {}): Promise<T> {
   return r.json();
 }
 
-const post = (body?: unknown): RequestInit => ({ method: "POST", body: JSON.stringify(body ?? {}) });
-const put = (body?: unknown): RequestInit => ({ method: "PUT", body: JSON.stringify(body ?? {}) });
-const del = (): RequestInit => ({ method: "DELETE" });
+async function reqVoid(path: string, opts: RequestInit = {}): Promise<void> {
+  await raw(path, opts);
+}
+
+const post = (body?: unknown): RequestInit => ({
+  method: "POST",
+  body: JSON.stringify(body ?? {}),
+});
+const put = (body?: unknown): RequestInit => ({
+  method: "PUT",
+  body: JSON.stringify(body ?? {}),
+});
+const del = (body?: unknown): RequestInit =>
+  body !== undefined
+    ? { method: "DELETE", body: JSON.stringify(body) }
+    : { method: "DELETE" };
 
 const hostOnly = (what: string) => () => {
   throw new Error(`${what} só está disponível no computador principal.`);
 };
 
-// ═══════════════════════════════════════════════════════════════════════════
+// ===========================================================================
 //  HTTP API IMPLEMENTATION
-// ═══════════════════════════════════════════════════════════════════════════
+// ===========================================================================
 
 export const httpApi: MesaApi = {
-  // ── Core Tournament ──
+  // Presets & Tournaments
   listPresets: () => req<Preset[]>("/api/presets"),
 
   createTournament: hostOnly("Criar torneios") as MesaApi["createTournament"],
 
-  getTournament: (id) => req<Tournament>(`/api/tournaments/${id}`),
+  getTournament: (id: number) =>
+    req<TournamentView>(`/api/tournaments/${id}`),
 
-  listTournaments: () => req<Tournament[]>("/api/tournaments"),
+  listTournaments: () =>
+    req<TournamentView[]>("/api/tournaments"),
 
-  deleteTournament: (id) => req<void>(`/api/tournaments/${id}/delete`, post()),
+  promoteToKnockoutCmd: (input) => req<number[]>("/api/tournaments/promote_knockout", post(input)),
 
-  // ── Updates & Planning ──
-  planTournamentUpdate: (id, patch) =>
+  getTvDashboard: (id) => req<TvDashboard>(`/api/tv/${id}`),
+
+  deleteTournament: (id: number) =>
+    reqVoid(`/api/tournaments/${id}/delete`, post()),
+
+  planTournamentUpdate: (id: number, patch: TournamentPatch) =>
     req<UpdatePlan>(`/api/tournaments/${id}/plan`, post({ patch })),
 
-  updateTournament: (id, patch, reset) =>
-    req<Tournament>(`/api/tournaments/${id}/update`, post({ patch, reset })),
+  updateTournament: (
+    id: number,
+    patch: TournamentPatch,
+    reset?: "matches" | "full" | null,
+  ) =>
+    req<TournamentView>(
+      `/api/tournaments/${id}/update`,
+      post({ patch, reset: reset ?? null }),
+    ),
 
-  // ── Players (Fase 1-3) ──
-  addPlayer: (tid, name) => req<Player>(`/api/tournaments/${tid}/players`, post({ name })),
+  startTournament: (id: number) =>
+    req<TournamentView>(`/api/tournaments/${id}/start`, post()),
 
-  listPlayers: (tid) => req<Player[]>(`/api/tournaments/${tid}/players`),
+  nextRound: (id: number) =>
+    req<TournamentView>(`/api/tournaments/${id}/next_round`, post()),
 
-  removePlayer: (id) => req<void>(`/api/players/${id}/remove`, post()),
+  restartTournament: (id: number, shuffleSeed?: boolean) =>
+    reqVoid(
+      `/api/tournaments/${id}/restart`,
+      post({ shuffle_seed: shuffleSeed ?? false }),
+    ),
 
-  withdrawPlayer: (id) => req<void>(`/api/players/${id}/withdraw`, post()),
+  // Multi-Stage Pipeline & Advancement
+  setTournamentPipeline: (
+    tournamentId: number,
+    stages: StageConfig[],
+    priorityRules?: PriorityCriterion[] | null,
+  ) =>
+    reqVoid(
+      `/api/tournaments/${tournamentId}/pipeline`,
+      post({
+        stages,
+        priority_rules: priorityRules ?? [],
+      }),
+    ),
 
-  // Fase 3: Player Preferences & Pots
-  setPlayerPot: (playerId, pot) =>
-    req<void>(`/api/players/${playerId}/pot`, post({ pot })),
+  getTournamentPipeline: (tournamentId: number) =>
+    req<PipelineView>(`/api/tournaments/${tournamentId}/pipeline`),
 
-  setPlayerPreference: (playerId, prefType, targetId) =>
-    req<void>(`/api/players/${playerId}/preferences`, post({
-      pref_type: prefType,
-      target_id: targetId,
-    })),
+  advanceStage: (tournamentId: number, stageIndex: number) =>
+    req<number[]>(
+      `/api/tournaments/${tournamentId}/advance_stage`,
+      post({ stage_index: stageIndex }),
+    ),
 
-  removePlayerPreference: (playerId, prefType, targetId) =>
-    req<void>(`/api/players/${playerId}/preferences`, {
-      method: "DELETE",
-      body: JSON.stringify({ pref_type: prefType, target_id: targetId }),
-    }),
+  checkTeamReadiness: (teamId: number, stageId: number) =>
+    req<ReadinessReport>(
+      `/api/teams/${teamId}/readiness`,
+      post({ stage_id: stageId }),
+    ),
 
-  // ── Teams (Fase 1-2) ──
-  addTeam: (tid, playerNames, teamName) =>
-    req<TeamWithPlayers>(`/api/tournaments/${tid}/teams`, post({
-      player_names: playerNames,
-      team_name: teamName ?? null,
-    })),
-
-  addTeamPair: (tid, a, b) =>
-    req<TeamWithPlayers>(`/api/tournaments/${tid}/team_pairs`, post({
-      player_a_name: a,
-      player_b_name: b,
-    })),
-
-  updateTeam: (id, name, playerNames) =>
-    req<TeamWithPlayers>(`/api/teams/${id}/update`, post({
-      name: name ?? null,
-      player_names: playerNames ?? null,
-    })),
-
-  listTeams: (tid) => req<TeamWithPlayers[]>(`/api/tournaments/${tid}/teams`),
-
-  removeTeam: (id) => req<void>(`/api/teams/${id}/remove`, post()),
-
-  withdrawTeam: (id) => req<void>(`/api/teams/${id}/withdraw`, post()),
-
-  substitutePlayer: (teamId, oldPlayerId, newPlayerName) =>
-    req<TeamWithPlayers>(`/api/teams/${teamId}/substitute`, post({
-      old_player_id: oldPlayerId,
-      new_player_name: newPlayerName,
-    })),
-
-  // ── Match Lifecycle (Fase 1-2) ──
-  listMatches: (tid) => req<Match[]>(`/api/tournaments/${tid}/matches`),
-
-  startTournament: (tid) => req<Match[]>(`/api/tournaments/${tid}/start`, post()),
-
-  nextRound: (tid) => req<Match[]>(`/api/tournaments/${tid}/next_round`, post()),
-
-  registerResult: (matchId, resultType, scoreA, scoreB, winner, sets) =>
-    req<void>(`/api/matches/${matchId}/result`, post({
-      result_type: resultType,
-      score_a: scoreA ?? null,
-      score_b: scoreB ?? null,
-      winner: winner ?? null,
-      sets: sets ?? null,
-    })),
-
-  revertResult: (mid) => req<void>(`/api/matches/${mid}/revert`, post()),
-
-  assignTable: (mid, tableNo) =>
-    req<void>(`/api/matches/${mid}/assign`, post({ table_no: tableNo })),
-
-  unassignTable: (mid) => req<void>(`/api/matches/${mid}/unassign`, post()),
-
-  startMatch: (mid) => req<void>(`/api/matches/${mid}/start`, post()),
-
-  restartTournament: (tid, shuffleSeed) =>
-    req<void>(`/api/tournaments/${tid}/restart`, post({ shuffle_seed: shuffleSeed })),
-
-  // ── Fase 4: Tables & Live Event ──
-  listTables: (tid) => req<TableConfig[]>(`/api/tournaments/${tid}/tables`),
-
-  createTable: (tid, input) =>
-    req<TableConfig>(`/api/tournaments/${tid}/tables`, post({
-      tournament_id: tid,
-      ...input,
-    })),
-
-  updateTable: (tableId, input) =>
-    req<TableConfig>(`/api/tables/${tableId}`, put(input)),
-
-  deleteTable: (tableId) => req<void>(`/api/tables/${tableId}`, del()),
-
-  autoAssignNext: (tid) =>
-    req<[number, number] | null>(`/api/tournaments/${tid}/auto_assign`, post()),
-
-  generateRefereePin: (tableId, durationSecs) =>
-    req<{ pin: string; table_id: number }>(`/api/tables/${tableId}/pin`, post({
-      duration_secs: durationSecs ?? 3600,
-    })).then((r) => r.pin),
-
-  submitRefereeResult: (pin, matchId, scoreA, scoreB) =>
-    req<void>("/api/referee/submit", post({
-      pin,
-      match_id: matchId,
-      score_a: scoreA,
-      score_b: scoreB,
-    })),
-
-  getTvDashboard: (tid) => req<TvDashboard>(`/api/tv/${tid}`),
-
-  // ── Fase 5: Penalties & Promotion ──
-  applyPenalty: (input: ApplyPenaltyInput) =>
-    req<void>("/api/penalties", post(input)),
-
-  promoteToKnockoutCmd: (input: PromoteToKnockoutInput) =>
+  promoteToKnockout: (input: PromoteToKnockoutInput) =>
     req<number[]>("/api/tournaments/promote_knockout", post(input)),
 
-  // ── Fase 6: Pipeline Declarativo ──
-  setTournamentPipeline: (tid, stages, priorityRules) =>
-    req<void>(`/api/tournaments/${tid}/pipeline`, post({
-      stages,
-      priority_rules: priorityRules,
-    })),
+  // Players & Draw Preferences
+  addPlayer: (tournamentId: number, name: string) =>
+    req<PlayerView>(`/api/tournaments/${tournamentId}/players`, post({ name })),
 
-  getTournamentPipeline: (tid) =>
-    req<StageConfig[]>(`/api/tournaments/${tid}/pipeline`),
+  listPlayers: (tournamentId: number) =>
+    req<PlayerView[]>(`/api/tournaments/${tournamentId}/players`),
 
-  advanceStage: (tid, stageIndex) =>
-    req<number[]>(`/api/tournaments/${tid}/advance_stage`, post({
-      stage_index: stageIndex,
-    })),
+  removePlayer: (playerId: number) =>
+    reqVoid(`/api/players/${playerId}/remove`, post()),
 
-  checkTeamReadiness: (teamId, stageId) =>
-    req<ReadinessReport>(`/api/teams/${teamId}/readiness`, post({
-      stage_id: stageId,
-    })),
+  withdrawPlayer: (playerId: number) =>
+    reqVoid(`/api/players/${playerId}/withdraw`, post()),
 
-  // ── Exports & Utils ──
-  exportTournamentCsv: async (tid) => (await raw(`/api/tournaments/${tid}/export.csv`)).text(),
+  setPlayerPot: (playerId: number, pot: number) =>
+    reqVoid(`/api/players/${playerId}/pot`, post({ pot })),
 
-  exportTournamentJson: async (tid) => (await raw(`/api/tournaments/${tid}/export.json`)).text(),
+  listPlayerPreferences: (tournamentId: number) =>
+    req<PlayerPrefView[]>(`/api/tournaments/${tournamentId}/preferences`),
 
-  manualBackup: async () => (await req<{ path: string }>("/api/backup", post())).path,
+  setPlayerPreference: (
+    playerId: number,
+    prefType: PlayerPrefType,
+    targetId: number,
+  ) =>
+    reqVoid(
+      `/api/players/${playerId}/preferences`,
+      post({
+        pref_type: prefType,
+        target_id: targetId,
+      }),
+    ),
 
-  listAuditLog: (limit) => req<AuditEntry[]>(`/api/audit?limit=${limit ?? 200}`),
+  removePlayerPreference: (
+    playerId: number,
+    prefType: PlayerPrefType,
+    targetId: number,
+  ) =>
+    reqVoid(
+      `/api/players/${playerId}/preferences`,
+      del({
+        pref_type: prefType,
+        target_id: targetId,
+      }),
+    ),
 
-  // ── Remote Server ──
+  // Teams & Penalties
+  addTeam: (
+    tournamentId: number,
+    playerNames: string[],
+    teamName?: string | null,
+  ) =>
+    req<TeamView>(
+      `/api/tournaments/${tournamentId}/teams`,
+      post({
+        player_names: playerNames,
+        team_name: teamName ?? null,
+      }),
+    ),
+
+  addTeamPair: (
+    tournamentId: number,
+    playerAName: string,
+    playerBName: string,
+    teamName?: string | null,
+  ) =>
+    req<TeamView>(
+      `/api/tournaments/${tournamentId}/team_pairs`,
+      post({
+        player_a_name: playerAName,
+        player_b_name: playerBName,
+        team_name: teamName ?? null,
+      }),
+    ),
+
+  updateTeam: (
+    teamId: number,
+    name?: string | null,
+    playerNames?: string[] | null,
+  ) =>
+    req<TeamView>(
+      `/api/teams/${teamId}/update`,
+      post({
+        name: name ?? null,
+        player_names: playerNames ?? null,
+      }),
+    ),
+
+  listTeams: (tournamentId: number) =>
+    req<TeamView[]>(`/api/tournaments/${tournamentId}/teams`),
+
+  removeTeam: (teamId: number) =>
+    reqVoid(`/api/teams/${teamId}/remove`, post()),
+
+  withdrawTeam: (teamId: number) =>
+    reqVoid(`/api/teams/${teamId}/withdraw`, post()),
+
+  substitutePlayer: (
+    teamId: number,
+    oldPlayerId: number,
+    newPlayerName: string,
+  ) =>
+    req<TeamView>(
+      `/api/teams/${teamId}/substitute`,
+      post({
+        old_player_id: oldPlayerId,
+        new_player_name: newPlayerName,
+      }),
+    ),
+
+  applyPenalty: (input: ApplyPenaltyInput) =>
+    reqVoid("/api/penalties", post(input)),
+
+  // Matches
+  listMatches: (tournamentId: number) =>
+    req<MatchView[]>(`/api/tournaments/${tournamentId}/matches`),
+
+  registerResult: (
+    matchIdOrInput: number | RegisterResultInput,
+    resultType?: string,
+    scoreA?: number | null,
+    scoreB?: number | null,
+    winner?: string | null,
+    sets?: SetScore[] | null,
+  ) => {
+    const payload: RegisterResultInput =
+      typeof matchIdOrInput === "object"
+        ? matchIdOrInput
+        : {
+            match_id: matchIdOrInput,
+            result_type: resultType ?? "manual",
+            score_a: scoreA ?? null,
+            score_b: scoreB ?? null,
+            winner: winner ?? null,
+            sets: sets ?? null,
+          };
+    return reqVoid(
+      `/api/matches/${payload.match_id}/result`,
+      post({
+        result_type: payload.result_type ?? "manual",
+        score_a: payload.score_a ?? null,
+        score_b: payload.score_b ?? null,
+        winner: payload.winner ?? null,
+        sets: payload.sets ?? null,
+      }),
+    );
+  },
+
+  revertResult: (matchId: number) =>
+    reqVoid(`/api/matches/${matchId}/revert`, post()),
+
+  assignTable: (matchId: number, tableNo: number) =>
+    reqVoid(`/api/matches/${matchId}/assign`, post({ table_no: tableNo })),
+
+  unassignTable: (matchId: number) =>
+    reqVoid(`/api/matches/${matchId}/unassign`, post()),
+
+  startMatch: (matchId: number) =>
+    reqVoid(`/api/matches/${matchId}/start`, post()),
+
+  // Tables, Auto-Assign, Referee PINs & TV Dashboard
+  createTable: (
+    tidOrInput: number | CreateTableInput,
+    input?: Omit<CreateTableInput, "tournament_id">,
+  ) => {
+    const payload: CreateTableInput =
+      typeof tidOrInput === "object"
+        ? tidOrInput
+        : {
+            ...(input as Omit<CreateTableInput, "tournament_id">),
+            tournament_id: tidOrInput,
+          };
+    return req<Table>(
+      `/api/tournaments/${payload.tournament_id}/tables`,
+      post(payload),
+    );
+  },
+
+  listTables: (tournamentId: number) =>
+    req<Table[]>(`/api/tournaments/${tournamentId}/tables`),
+
+  updateTable: (tableId: number, input: UpdateTableInput) =>
+    req<Table>(`/api/tables/${tableId}`, put(input)),
+
+  deleteTable: (tableId: number) =>
+    reqVoid(`/api/tables/${tableId}`, del()),
+
+  autoAssignNext: (tournamentId: number) =>
+    req<AutoAssignReport>(`/api/tournaments/${tournamentId}/auto_assign`, post()),
+
+  generateRefereePin: (tableId: number, durationSecs?: number) =>
+    req<{ pin: string; table_id: number }>(
+      `/api/tables/${tableId}/pin`,
+      post({ duration_secs: durationSecs ?? 3600 }),
+    ).then((r) => r.pin),
+
+  submitRefereeResult: (
+    pinOrInput: string | RefereeSubmitInput,
+    scoreA?: number,
+    scoreB?: number,
+    sets?: SetScore[] | null,
+  ) => {
+    const payload: RefereeSubmitInput =
+      typeof pinOrInput === "object"
+        ? pinOrInput
+        : {
+            pin: pinOrInput,
+            score_a: scoreA!,
+            score_b: scoreB!,
+            sets: sets ?? null,
+          };
+    return reqVoid("/api/referee/submit", post(payload));
+  },
+
+  tvDashboard: (tournamentId: number) =>
+    req<TvDashboard>(`/api/tv/${tournamentId}`),
+
+  // Exports, Backups & Audit Log
+  exportTournamentCsv: async (tournamentId: number) =>
+    (await raw(`/api/tournaments/${tournamentId}/export.csv`)).text(),
+
+  exportTournamentJson: async (tournamentId: number) =>
+    (await raw(`/api/tournaments/${tournamentId}/export.json`)).text(),
+
+  manualBackup: async () =>
+    (await req<{ path: string }>("/api/backup", post())).path,
+
+  listAuditLog: (limit?: number) =>
+    req<AuditEntry[]>(`/api/audit?limit=${limit ?? 100}`),
+
+  // Remote LAN Server & Admin Auth
   startRemoteServer: hostOnly("Ligar o servidor") as MesaApi["startRemoteServer"],
 
   stopRemoteServer: async () => {},
 
   getRemoteInfo: async (): Promise<RemoteInfo> => {
     const i = await req<{ ip: string; has_password: boolean }>("/api/session/info");
-    return { running: true, ip: i.ip, port: null, has_password: i.has_password };
+    const portStr = typeof window !== "undefined" ? window.location.port : "";
+    const port = portStr ? Number(portStr) : null;
+    return {
+      running: true,
+      ip: i.ip,
+      port,
+      url: typeof window !== "undefined" ? window.location.origin : null,
+      has_password: i.has_password,
+    };
   },
 
   setAdminPassword: hostOnly("Alterar a password") as MesaApi["setAdminPassword"],
@@ -255,19 +416,23 @@ export const httpApi: MesaApi = {
   hasAdminPassword: async () =>
     (await req<{ has_password: boolean }>("/api/session/info")).has_password,
 
-  // ── Auth ──
+  // HTTP-only Session Auth
   me: () => req<{ role: string }>("/api/auth/me"),
 
-  sessionInfo: () => req<{ ip: string; has_password: boolean }>("/api/session/info"),
+  sessionInfo: () =>
+    req<{ ip: string; has_password: boolean }>("/api/session/info"),
 
-  login: async (password) => {
-    const r = await req<{ token: string }>("/api/auth/login", post({ password }));
+  login: async (password: string) => {
+    const r = await req<{ token: string; ok: boolean }>(
+      "/api/auth/login",
+      post({ password }),
+    );
     setToken(r.token);
     return r;
   },
 
   logout: async () => {
-    await req<void>("/api/auth/logout", post());
+    await reqVoid("/api/auth/logout", post());
     setToken(null);
   },
 };

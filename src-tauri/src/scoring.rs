@@ -60,20 +60,6 @@ pub struct ScoringPatch {
     #[serde(default)] pub target_wins: Option<u32>,
 }
 
-impl ScoringPatch {
-    pub fn is_empty(&self) -> bool {
-        self.unit.is_none()
-            && self.mode.is_none()
-            && self.target.is_none()
-            && self.allow_draws.is_none()
-            && self.win_points.is_none()
-            && self.draw_points.is_none()
-            && self.loss_points.is_none()
-            && self.victory.is_none()
-            && self.target_wins.is_none()
-    }
-}
-
 impl Default for Scoring {
     fn default() -> Self {
         Self::free()

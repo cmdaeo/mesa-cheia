@@ -23,7 +23,7 @@ pub struct Behavior {
     pub pairing: Pairing,
     pub repeat_partners: bool,
     pub repeat_opponents: bool,
-    pub rematch_cooldown: u32, // 0 = avoid forever (legacy), >0 = wait N rounds
+    pub rematch_cooldown: u32, // 0 = avoid forever (when repeat_opponents = false), >0 = wait N rounds
     pub bye_grants_win: bool,
     pub late_registration: bool,
     pub revert_any_round: bool,
@@ -47,8 +47,8 @@ impl Behavior {
     pub fn from_json(v: &serde_json::Value, mode: &str) -> Self {
         let d = Self::default_for(mode);
         let repeat_opponents = v.get("repeat_opponents").and_then(|x| x.as_bool()).unwrap_or(d.repeat_opponents);
-        let cooldown = v.get("rematch_cooldown").and_then(|x| x.as_u64()).unwrap_or(if repeat_opponents { 0 } else { 0 }) as u32;
-        
+        let cooldown = v.get("rematch_cooldown").and_then(|x| x.as_u64()).unwrap_or(d.rematch_cooldown as u64) as u32;
+
         Self {
             pairing: v.get("pairing").and_then(|x| x.as_str()).and_then(pairing_of).unwrap_or(d.pairing),
             repeat_partners: v.get("repeat_partners").and_then(|x| x.as_bool()).unwrap_or(d.repeat_partners),
@@ -81,6 +81,17 @@ impl Behavior {
         map.insert("late_registration".into(), serde_json::json!(self.late_registration));
         map.insert("revert_any_round".into(), serde_json::json!(self.revert_any_round));
         map.insert("draw_order".into(), serde_json::json!(self.draw_order));
+    }
+
+    /// `None` = avoid rematches forever; `Some(n)` = wait `n` rounds before repeating opponents.
+    pub fn effective_cooldown(&self) -> Option<u32> {
+        if self.rematch_cooldown > 0 {
+            Some(self.rematch_cooldown)
+        } else if self.repeat_opponents {
+            Some(0)
+        } else {
+            None
+        }
     }
 }
 

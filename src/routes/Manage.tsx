@@ -3,13 +3,14 @@ import { useNavigate, useParams } from "react-router-dom";
 import {
   Settings2, Users, ShieldAlert, Search, Plus, Trash2, Pencil, X, Check,
   ClipboardPaste, Minus, Save, RotateCcw, AlertTriangle, Undo2, Sparkles,
-  ArrowLeft, ArrowRight, Zap, Loader2, Target,
+  ArrowLeft, ArrowRight, Zap, Loader2, Target, Layers, UserPlus, UserX,
 } from "lucide-react";
 import { api } from "../lib/api";
 import {
   getTournamentConfig,
-  type GameMode, type Match, type Player, type ResetLevel, type ScoringConfig,
-  type TeamWithPlayers, type Tournament, type TournamentPatch, type UpdatePlan,
+  type GameMode, type Match, type Player, type PriorityCriterion, type ResetLevel,
+  type ScoringConfig, type StageConfig, type TeamView, type Tournament,
+  type TournamentPatch, type UpdatePlan,
 } from "../lib/types";
 import {
   formatDate, formatShape, gamesPlayed, isClosed, isIndividual, modeMeta,
@@ -23,10 +24,10 @@ import AppShell from "../components/AppShell";
 import ModePicker from "../components/ModePicker";
 import FormatSimulator from "../components/FormatSimulator";
 import ScoringPanel from "../components/ScoringPanel";
+import TableManager from "../components/TableManager";
+import PipelineBuilder from "../components/PipelineBuilder";
 import { toast } from "../lib/toast";
 import { useAuth } from "../lib/auth";
-import { Coins, Star, Ban, Zap } from "lucide-react";
-import { tauriApi } from "../lib/api";
 
 type SortKey = "seed" | "name" | "wins" | "games" | "members";
 type FilterKey = "all" | "complete" | "short" | "named";
@@ -62,9 +63,14 @@ export default function Manage() {
   const { isAdmin } = useAuth();
 
   const [t, setT] = useState<Tournament | null>(null);
-  const [teams, setTeams] = useState<TeamWithPlayers[]>([]);
+  const [teams, setTeams] = useState<TeamView[]>([]);
   const [players, setPlayers] = useState<Player[]>([]);
   const [matches, setMatches] = useState<Match[]>([]);
+  const [pipeline, setPipeline] = useState<StageConfig[]>([]);
+  const [priorityRules] = useState<PriorityCriterion[]>([
+    { type: "by_stage_importance" },
+    { type: "by_round_descending" },
+  ]);
   const [missing, setMissing] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -86,7 +92,7 @@ export default function Manage() {
   const [soloName, setSoloName] = useState("");
   const [bulkOpen, setBulkOpen] = useState(false);
   const [bulk, setBulk] = useState("");
-  const [drawer, setDrawer] = useState<TeamWithPlayers | null>(null);
+  const [drawer, setDrawer] = useState<TeamView | null>(null);
   const [confirm, setConfirm] = useState<{
     title: string; body: string[]; danger?: boolean; label?: string; run: () => Promise<void>;
   } | null>(null);
@@ -94,7 +100,6 @@ export default function Manage() {
   const firstField = useRef<HTMLInputElement>(null);
   const railRef = useRef<HTMLDivElement>(null);
 
-  /** Memoizado: sem isto o objeto é novo a cada render e o efeito do plano entra em loop. */
   const cfg = useMemo(() => getTournamentConfig(t), [t]);
   const liveSize = cfg.team_size;
   const liveScoring = cfg.scoring;
@@ -124,6 +129,7 @@ export default function Manage() {
   useEffect(() => {
     if (!Number.isFinite(tid) || tid <= 0) { setMissing(true); setLoading(false); return; }
     refresh();
+    api.getTournamentPipeline(tid).then((p) => setPipeline(p.stages)).catch(() => setPipeline([]));
   }, [tid, refresh]);
 
   useEffect(() => {
@@ -179,10 +185,10 @@ export default function Manage() {
 
   const running = t?.status === "running";
   const lockedNow = running && isClosed(liveMode) && !formIndividual;
-  const applyUnlocks = dirty && !!plan && plan.reset !== "none";
+  const applyUnlocks = dirty && !!plan && plan.will_reset;
   const rosterLocked = lockedNow && !applyUnlocks;
   const attention = dirty && !planError && (needsApply || rosterLocked || applyUnlocks);
-  const resetLevel: ResetLevel = plan?.reset === "roster" ? "roster" : "matches";
+  const resetLevel: ResetLevel = plan?.reset_scope === "full" ? "full" : "matches";
   const shape = formatShape(mode, forecast, size, scoring.target_wins);
   const rosterCount = formIndividual ? players.length : teams.length;
 
@@ -196,17 +202,17 @@ export default function Manage() {
     const list = teams.filter((x) => {
       if (prefs.filter === "complete" && x.members.length !== liveSize) return false;
       if (prefs.filter === "short" && x.members.length >= liveSize) return false;
-      if (prefs.filter === "named" && !x.team.name) return false;
+      if (prefs.filter === "named" && !x.name) return false;
       if (!q) return true;
       return teamLabel(x).toLowerCase().includes(q) || x.members.some((m) => m.name.toLowerCase().includes(q));
     });
     return [...list].sort((a, b) => {
       switch (prefs.sort) {
         case "name": return teamLabel(a).localeCompare(teamLabel(b), "pt");
-        case "wins": return b.team.wins - a.team.wins;
-        case "games": return gamesPlayed(b.team) - gamesPlayed(a.team);
+        case "wins": return b.wins - a.wins;
+        case "games": return gamesPlayed(b) - gamesPlayed(a);
         case "members": return b.members.length - a.members.length;
-        default: return a.team.id - b.team.id;
+        default: return a.id - b.id;
       }
     });
   }, [teams, prefs, liveSize]);
@@ -230,7 +236,7 @@ export default function Manage() {
   async function runApply(level: ResetLevel, after?: () => Promise<unknown>, okMsg?: string) {
     setBusy(true);
     try {
-      await api.updateTournament(tid, patch, level);
+      await api.updateTournament(tid, patch, level === "none" ? null : level);
       await refresh();
       if (after) { await after(); await refresh(); }
       toast.success(okMsg ?? "Definições guardadas");
@@ -242,16 +248,16 @@ export default function Manage() {
     if (!dirty) { if (after) await guard(after, okMsg); return; }
     if (planError) { toast.error(planError); return; }
     if (!plan) { toast.info("A calcular o impacto da alteração…"); return; }
-    if (plan.reset !== "none") {
+    if (plan.will_reset) {
       setConfirm({
-        title: plan.reset === "roster" ? "Aplicar e dissolver equipas" : "Aplicar e reiniciar jogos",
+        title: plan.reset_scope === "full" ? "Aplicar e dissolver equipas" : "Aplicar e reiniciar jogos",
         body: [
-          ...plan.reasons,
+          ...(plan.reason ? [plan.reason] : []),
           ...(after ? ["Depois de aplicar, o registo que preencheste é inscrito automaticamente."] : []),
         ],
-        danger: plan.reset === "roster",
+        danger: plan.reset_scope === "full",
         label: after ? "Aplicar e inscrever" : "Aplicar",
-        run: () => runApply(plan.reset, after, okMsg),
+        run: () => runApply(plan.reset_scope, after, okMsg),
       });
       return;
     }
@@ -315,11 +321,11 @@ export default function Manage() {
     finally { setBusy(false); }
   }
 
-  async function removeTeam(x: TeamWithPlayers) {
-    const label = teamLabel(x), names = x.members.map((m) => m.name), saved = x.team.name;
-    setTeams((l) => l.filter((y) => y.team.id !== x.team.id));
+  async function removeTeam(x: TeamView) {
+    const label = teamLabel(x), names = x.members.map((m) => m.name), saved = x.name;
+    setTeams((l) => l.filter((y) => y.id !== x.id));
     try {
-      await api.removeTeam(x.team.id);
+      await api.removeTeam(x.id);
       toast.undo(`"${label}" removida`, async () => {
         try { await api.addTeam(tid, names, saved); await refresh(); toast.success("Equipa reposta"); }
         catch (e) { toast.error(errText(e)); }
@@ -333,22 +339,33 @@ export default function Manage() {
     try {
       await api.removePlayer(p.id);
       toast.undo(`"${p.name}" removido`, async () => {
-        try { await api.addPlayer(tid, p.name); await refresh(); }
+        try { await api.addPlayer(tid, p.name); await refresh(); toast.success("Jogador reposto"); }
         catch (e) { toast.error(errText(e)); }
       });
       await refresh();
     } catch (e) { await refresh(); toast.error(errText(e)); }
   }
 
+  async function handleWithdraw(teamId: number) {
+    if (!window.confirm("Retirar esta equipa? Os jogos futuros ficam marcados como desistência, mas o histórico mantém-se.")) return;
+    await guard(() => api.withdrawTeam(teamId), "Equipa retirada");
+  }
+
+  async function handleSubstitute(teamId: number, oldPlayerId: number, currentName: string) {
+    const newName = window.prompt(`Substituir "${currentName}" por (novo nome):`, "");
+    if (!newName?.trim()) return;
+    await guard(() => api.substitutePlayer(teamId, oldPlayerId, newName.trim()), "Jogador substituído");
+  }
+
   function bulkRemove() {
     const ids = [...selected];
-    const snapshot = teams.filter((x) => ids.includes(x.team.id));
+    const snapshot = teams.filter((x) => ids.includes(x.id));
     setConfirm({
       title: `Remover ${ids.length} equipa(s)?`,
       body: ["Os jogos dessas equipas são apagados.", "Podes desfazer logo a seguir pelo aviso."],
       danger: true,
       run: async () => {
-        setTeams((l) => l.filter((x) => !ids.includes(x.team.id)));
+        setTeams((l) => l.filter((x) => !ids.includes(x.id)));
         setSelected(new Set());
         for (const id of ids) {
           try { await api.removeTeam(id); }
@@ -357,7 +374,7 @@ export default function Manage() {
         await refresh();
         toast.undo(`${ids.length} equipa(s) removida(s)`, async () => {
           for (const x of snapshot) {
-            try { await api.addTeam(tid, x.members.map((m) => m.name), x.team.name); } catch { /* já reposta */ }
+            try { await api.addTeam(tid, x.members.map((m) => m.name), x.name); } catch { /* já reposta */ }
           }
           await refresh();
         });
@@ -372,16 +389,16 @@ export default function Manage() {
     ];
     if (dirty) {
       body.push("As alterações por aplicar são gravadas ao mesmo tempo:");
-      body.push(...(plan?.reasons.length ? plan.reasons : [describePatch()]));
+      body.push(plan?.reason ? plan.reason : describePatch());
     } else {
       body.push("As equipas inscritas mantêm-se.");
     }
     setConfirm({
       title: dirty ? "Reiniciar jogos e aplicar alterações" : "Reiniciar jogos, manter equipas",
-      body, danger: dirty && resetLevel === "roster",
+      body, danger: dirty && resetLevel === "full",
       label: dirty ? "Reiniciar e aplicar" : "Reiniciar",
       run: async () => {
-        if (dirty) await api.updateTournament(tid, patch, resetLevel);
+        if (dirty) await api.updateTournament(tid, patch, resetLevel === "none" ? null : resetLevel);
         else await api.restartTournament(tid, false);
         toast.success(dirty ? "Jogos reiniciados e alterações aplicadas" : "Jogos reiniciados");
         await refresh();
@@ -399,7 +416,7 @@ export default function Manage() {
       ],
       danger: true, label: dirty ? "Dissolver e aplicar" : "Dissolver",
       run: async () => {
-        await api.updateTournament(tid, dirty ? patch : {}, "roster");
+        await api.updateTournament(tid, dirty ? patch : {}, "full");
         toast.success("Plantel dissolvido"); await refresh();
       },
     });
@@ -437,6 +454,7 @@ export default function Manage() {
   }
 
   const st = TOURNAMENT_STATUS[t?.status ?? "registration"] ?? TOURNAMENT_STATUS.registration;
+  const hasPipeline = Boolean((t as (Tournament & { has_pipeline?: boolean }) | null)?.has_pipeline) || pipeline.length > 0;
   const submitLabel = shapeChanged ? `Aplicar ${meta.label}`
     : rulerPending ? "Aplicar pontuação"
     : needsApply ? `Aplicar ${size}v${size} e inscrever`
@@ -488,7 +506,7 @@ export default function Manage() {
               className={`btn btn-go h-8 ${attention ? "mc-attn" : ""}`}
               style={attention ? { borderColor: "var(--brass)", background: "var(--brass)", color: "#fff" } : undefined}>
               {busy ? <Loader2 size={12} className="animate-spin" /> : <Save size={12} />}
-              {planLoading ? "A calcular…" : plan?.reset && plan.reset !== "none" ? "Aplicar e reiniciar" : "Aplicar"}
+              {planLoading ? "A calcular…" : plan?.will_reset ? "Aplicar e reiniciar" : "Aplicar"}
             </button>
           </div>
         </div>
@@ -702,7 +720,7 @@ export default function Manage() {
                   </select>
                 )}
                 {!formIndividual && visibleTeams.length > 0 && (
-                  <button onClick={() => setSelected((s) => s.size === visibleTeams.length ? new Set() : new Set(visibleTeams.map((x) => x.team.id)))}
+                  <button onClick={() => setSelected((s) => s.size === visibleTeams.length ? new Set() : new Set(visibleTeams.map((x) => x.id)))}
                     className="btn h-8 px-2.5">
                     {selected.size === visibleTeams.length ? "Limpar" : "Selecionar"}
                   </button>
@@ -742,22 +760,35 @@ export default function Manage() {
               ) : (
                 <div className="divide-y divide-[var(--border-subtle)]">
                   {visibleTeams.map((x, i) => (
-                    <div key={x.team.id} className="flex items-start gap-3 px-4 py-3 hover:bg-[var(--bg-subtle)]/50 transition">
-                      <input type="checkbox" checked={selected.has(x.team.id)}
-                        onChange={() => setSelected((s) => { const n = new Set(s); if (n.has(x.team.id)) n.delete(x.team.id); else n.add(x.team.id); return n; })}
+                    <div key={x.id} className="flex items-start gap-3 px-4 py-3 hover:bg-[var(--bg-subtle)]/50 transition">
+                      <input type="checkbox" checked={selected.has(x.id)}
+                        onChange={() => setSelected((s) => { const n = new Set(s); if (n.has(x.id)) n.delete(x.id); else n.add(x.id); return n; })}
                         className="mt-1.5 w-4 h-4 accent-[var(--wine)] shrink-0" aria-label="Selecionar" />
                       <span className="w-7 text-xs font-mono text-[var(--text-muted)] pt-1 shrink-0">#{String(i + 1).padStart(2, "0")}</span>
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2 flex-wrap mb-1">
                           <span className="text-sm font-bold truncate">{teamLabel(x)}</span>
                           {x.members.length !== liveSize && <span className="chip" style={{ color: "var(--brass)" }}>{x.members.length}/{liveSize}</span>}
-                          {gamesPlayed(x.team) > 0 && (
-                            <span className="chip" style={{ color: "var(--felt)" }}>{x.team.wins}V {x.team.draws}E {x.team.losses}D</span>
+                          {gamesPlayed(x) > 0 && (
+                            <span className="chip" style={{ color: "var(--felt)" }}>{x.wins}V {x.draws}E {x.losses}D</span>
                           )}
                         </div>
                         <div className="flex flex-wrap gap-1">
                           {x.members.map((m) => (
-                            <span key={m.player_id} className="px-2 py-0.5 rounded text-[11px] font-medium surface-subtle">{m.name}</span>
+                            <span key={m.player_id} className="px-2 py-0.5 rounded text-[11px] font-medium surface-subtle flex items-center gap-1">
+                              {m.name}
+                              {isAdmin && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleSubstitute(x.id, m.player_id, m.name)}
+                                  disabled={busy}
+                                  className="opacity-40 hover:opacity-100 transition disabled:opacity-20"
+                                  title="Substituir jogador"
+                                >
+                                  <UserPlus size={9} />
+                                </button>
+                              )}
+                            </span>
                           ))}
                         </div>
                       </div>
@@ -765,6 +796,9 @@ export default function Manage() {
                         <button onClick={() => setDrawer(x)} disabled={!isAdmin}
                           className="w-8 h-8 rounded-md grid place-items-center text-[var(--text-muted)] hover:text-[var(--azure)] hover:bg-[color-mix(in_oklab,var(--azure)_12%,transparent)] transition disabled:opacity-30"
                           title="Editar"><Pencil size={14} /></button>
+                        <button onClick={() => handleWithdraw(x.id)} disabled={!isAdmin || busy}
+                          className="w-8 h-8 rounded-md grid place-items-center text-[var(--text-muted)] hover:text-[var(--brass)] hover:bg-[color-mix(in_oklab,var(--brass)_12%,transparent)] transition disabled:opacity-30"
+                          title="Retirar equipa (mantém histórico)"><UserX size={14} /></button>
                         <button onClick={() => removeTeam(x)} disabled={!isAdmin || busy}
                           className="w-8 h-8 rounded-md grid place-items-center text-[var(--text-muted)] hover:text-[var(--clay)] hover:bg-[color-mix(in_oklab,var(--clay)_12%,transparent)] transition disabled:opacity-30"
                           title="Remover"><Trash2 size={14} /></button>
@@ -809,6 +843,54 @@ export default function Manage() {
                   action={<button onClick={destroy} disabled={!isAdmin || busy} className="btn btn-danger"><Trash2 size={13} /> Apagar</button>} />
               </div>
             </section>
+
+            <section className="surface-card rounded-xl overflow-hidden">
+              <TableManager tournamentId={tid} onAutoAssign={refresh} />
+            </section>
+
+            {hasPipeline ? (
+              <PipelineBuilder
+                tournamentId={tid}
+                stages={pipeline}
+                priorityRules={priorityRules}
+                onUpdated={() => {
+                  api.getTournamentPipeline(tid).then((p) => setPipeline(p.stages)).catch(() => {});
+                  refresh();
+                }}
+              />
+            ) : (
+              <section className="surface-card rounded-xl overflow-hidden">
+                <div className="px-4 py-2.5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-3"
+                  style={{ background: "color-mix(in oklab, var(--violet) 8%, var(--bg-subtle))" }}>
+                  <span className="flex items-center gap-2 text-xs font-bold" style={{ color: "var(--violet)" }}>
+                    <Layers size={14} /> Pipeline Multi-Stage
+                  </span>
+                  <button
+                    disabled={!isAdmin}
+                    onClick={() => setPipeline([{
+                      name: "Qualificatórias",
+                      format: mode,
+                      team_size: size,
+                      team_formation: { type: "register_all", draw_order: "shuffle" },
+                      advancement: { type: "top_n", count: 4, tiebreakers: ["wins", "point_diff"] },
+                      scheduling: { conditions: [], logic: "all", enabled: false },
+                      match_priority: 100,
+                    }])}
+                    className="btn btn-go h-7 text-[10px]"
+                  >
+                    <Plus size={11} /> Criar Pipeline
+                  </button>
+                </div>
+                <div className="p-4 text-xs text-[var(--text-secondary)] leading-snug">
+                  <p className="mb-2">Um pipeline permite criar torneios compostos. Exemplo:</p>
+                  <ul className="space-y-1 list-disc pl-4 text-[11px]">
+                    <li><b>Stage 0:</b> FFA com 22 jogadores → avançam Top 4</li>
+                    <li><b>Stage 1:</b> 2v2 Knockout com os 4 classificados → avança equipa vencedora</li>
+                    <li><b>Stage 2:</b> 11v11 Final com os 2 vencedores + 9 aleatórios dos eliminados</li>
+                  </ul>
+                </div>
+              </section>
+            )}
           </div>
 
           <aside ref={railRef} className="space-y-4 xl:sticky xl:top-20">
@@ -858,25 +940,27 @@ export default function Manage() {
                       </div>
                     )}
 
-                    {plan && plan.reset !== "none" && (
+                    {plan && plan.will_reset && (
                       <div className="rounded-lg p-3 space-y-2"
                         style={{
-                          background: `color-mix(in oklab, ${plan.reset === "roster" ? "var(--clay)" : "var(--brass)"} 10%, transparent)`,
-                          border: `1px solid color-mix(in oklab, ${plan.reset === "roster" ? "var(--clay)" : "var(--brass)"} 30%, transparent)`,
+                          background: `color-mix(in oklab, ${plan.reset_scope === "full" ? "var(--clay)" : "var(--brass)"} 10%, transparent)`,
+                          border: `1px solid color-mix(in oklab, ${plan.reset_scope === "full" ? "var(--clay)" : "var(--brass)"} 30%, transparent)`,
                         }}>
                         <div className="flex items-center gap-1.5 text-[11px] font-bold"
-                          style={{ color: plan.reset === "roster" ? "var(--clay)" : "var(--brass)" }}>
+                          style={{ color: plan.reset_scope === "full" ? "var(--clay)" : "var(--brass)" }}>
                           <AlertTriangle size={12} />
-                          {plan.reset === "roster" ? "Dissolve o plantel" : "Reinicia os jogos"}
+                          {plan.reset_scope === "full" ? "Dissolve o plantel" : "Reinicia os jogos"}
                         </div>
                         <div className="grid grid-cols-3 gap-1.5 text-center">
-                          <Impact label="Jogos" value={plan.matches_lost} />
-                          <Impact label="Equipas" value={plan.teams_lost} />
-                          <Impact label="Pessoas" value={plan.players_kept} keep />
+                          <Impact label="Jogos" value={matches.length} />
+                          <Impact label="Equipas" value={plan.reset_scope === "full" ? teams.length : 0} />
+                          <Impact label="Pessoas" value={players.length} keep />
                         </div>
-                        <ul className="space-y-1 text-[11px] text-[var(--text-secondary)] leading-snug list-disc pl-4">
-                          {plan.reasons.map((r) => <li key={r}>{r}</li>)}
-                        </ul>
+                        {plan.reason && (
+                          <ul className="space-y-1 text-[11px] text-[var(--text-secondary)] leading-snug list-disc pl-4">
+                            <li>{plan.reason}</li>
+                          </ul>
+                        )}
                       </div>
                     )}
 
@@ -913,10 +997,10 @@ export default function Manage() {
 
       {drawer && (
         <TeamDrawer team={drawer} size={liveSize}
-          hasGames={matches.some((m) => m.team_a_id === drawer.team.id || m.team_b_id === drawer.team.id)}
+          hasGames={matches.some((m) => m.team_a_id === drawer.id || m.team_b_id === drawer.id)}
           onClose={() => setDrawer(null)}
           onSave={async (n, names) => {
-            await api.updateTeam(drawer.team.id, n, names);
+            await api.updateTeam(drawer.id, n, names);
             toast.success("Equipa atualizada"); setDrawer(null); await refresh();
           }} />
       )}
@@ -1006,10 +1090,10 @@ function Confirm({ title, body, danger, label, busy, onCancel, onConfirm }: {
 }
 
 function TeamDrawer({ team, size, hasGames, onClose, onSave }: {
-  team: TeamWithPlayers; size: number; hasGames: boolean;
+  team: TeamView; size: number; hasGames: boolean;
   onClose: () => void; onSave: (name: string, names: string[] | null) => Promise<void>;
 }) {
-  const [name, setName] = useState(team.team.name ?? "");
+  const [name, setName] = useState(team.name ?? "");
   const [names, setNames] = useState<string[]>(() => {
     const base = team.members.map((m) => m.name);
     while (base.length < size) base.push("");
@@ -1017,10 +1101,10 @@ function TeamDrawer({ team, size, hasGames, onClose, onSave }: {
   });
   const [busy, setBusy] = useState(false);
   const stats = [
-    ["V", team.team.wins, "var(--felt)"],
-    ["E", team.team.draws, "var(--azure)"],
-    ["D", team.team.losses, "var(--clay)"],
-    ["J", gamesPlayed(team.team), "var(--brass)"],
+    ["V", team.wins, "var(--felt)"],
+    ["E", team.draws, "var(--azure)"],
+    ["D", team.losses, "var(--clay)"],
+    ["J", gamesPlayed(team), "var(--brass)"],
   ] as const;
 
   return (
@@ -1028,7 +1112,7 @@ function TeamDrawer({ team, size, hasGames, onClose, onSave }: {
       <div className="w-full max-w-md h-full overflow-y-auto surface-overlay animate-rise p-5" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-start justify-between gap-3 mb-4">
           <div className="min-w-0">
-            <div className="text-[10px] font-mono uppercase tracking-widest text-[var(--text-muted)]">Equipa #{team.team.id}</div>
+            <div className="text-[10px] font-mono uppercase tracking-widest text-[var(--text-muted)]">Equipa #{team.id}</div>
             <h2 className="text-xl font-black tracking-tight truncate">{teamLabel(team)}</h2>
           </div>
           <button onClick={onClose} className="w-8 h-8 rounded grid place-items-center hover:bg-[var(--bg-hover)] shrink-0"><X size={16} /></button>
@@ -1082,84 +1166,3 @@ function TeamDrawer({ team, size, hasGames, onClose, onSave }: {
     </div>
   );
 }
-
-// Adiciona imports:
-import { Layers, Table2, KeyRound } from "lucide-react";
-import TableManager from "../components/TableManager";
-import PipelineBuilder from "../components/PipelineBuilder";
-import type { StageConfig, PriorityCriterion } from "../lib/types";
-
-// Adiciona estados:
-const [pipeline, setPipeline] = useState<StageConfig[]>([]);
-const [priorityRules, setPriorityRules] = useState<PriorityCriterion[]>([
-  { type: "by_stage_importance" },
-  { type: "by_round_descending" },
-]);
-
-// Carrega o pipeline ao abrir:
-useEffect(() => {
-  api.getTournamentPipeline(tid).then(setPipeline).catch(() => setPipeline([]));
-}, [tid]);
-
-// Adiciona secções novas (depois da secção "Zona de risco"):
-<section className="surface-card rounded-xl overflow-hidden">
-  <TableManager tournamentId={tid} onAutoAssign={refresh} />
-</section>
-
-{t?.has_pipeline || pipeline.length > 0 ? (
-  <PipelineBuilder
-    tournamentId={tid}
-    stages={pipeline}
-    priorityRules={priorityRules}
-    onUpdated={() => {
-      api.getTournamentPipeline(tid).then(setPipeline);
-      refresh();
-    }}
-  />
-) : (
-  <section className="surface-card rounded-xl overflow-hidden">
-    <div className="px-4 py-2.5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-3"
-      style={{ background: "color-mix(in oklab, var(--violet) 8%, var(--bg-subtle))" }}>
-      <span className="flex items-center gap-2 text-xs font-bold" style={{ color: "var(--violet)" }}>
-        <Layers size={14} /> Pipeline Multi-Stage
-      </span>
-      <button onClick={() => setPipeline([{
-        name: "Qualificatórias",
-        format: mode as GameMode,
-        team_size: size,
-        team_formation: { type: "register_all", draw_order: "shuffle" },
-        advancement: { type: "top_n", count: 4, tiebreakers: ["wins", "point_diff"] },
-        scheduling: { conditions: [], logic: "all", enabled: false },
-        match_priority: 100,
-      }])} className="btn btn-go h-7 text-[10px]">
-        <Plus size={11} /> Criar Pipeline
-      </button>
-    </div>
-    <div className="p-4 text-xs text-[var(--text-secondary)] leading-snug">
-      <p className="mb-2">Um pipeline permite criar torneios compostos. Exemplo:</p>
-      <ul className="space-y-1 list-disc pl-4 text-[11px]">
-        <li><b>Stage 0:</b> FFA com 22 jogadores → avançam Top 4</li>
-        <li><b>Stage 1:</b> 2v2 Knockout com os 4 classificados → avança equipa vencedora</li>
-        <li><b>Stage 2:</b> 11v11 Final com os 2 vencedores + 9 aleatórios dos eliminados</li>
-      </ul>
-    </div>
-  </section>
-)}
-
-// Adiciona botão de substituição na lista de equipas (para cada membro):
-{x.members.map((m) => (
-  <span key={m.player_id} className="px-2 py-0.5 rounded text-[11px] font-medium surface-subtle flex items-center gap-1">
-    {m.name}
-    <button onClick={() => handleSubstitute(x.team.id, m.player_id, m.name)}
-      className="opacity-40 hover:opacity-100 transition" title="Substituir">
-      <UserPlus size={9} />
-    </button>
-  </span>
-))}
-
-// Adiciona botão de withdraw na equipa:
-<button onClick={() => handleWithdraw(x.team.id)}
-  className="w-8 h-8 rounded-md grid place-items-center text-[var(--text-muted)] hover:text-[var(--brass)] hover:bg-[color-mix(in_oklab,var(--brass)_12%,transparent)] transition disabled:opacity-30"
-  title="Retirar equipa (mantém histórico)">
-  <UserX size={14} />
-</button>

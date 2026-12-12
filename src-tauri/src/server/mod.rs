@@ -1,6 +1,5 @@
 pub mod auth;
 pub mod embedded;
-pub mod engine_bridge;
 pub mod routes;
 pub mod state;
 

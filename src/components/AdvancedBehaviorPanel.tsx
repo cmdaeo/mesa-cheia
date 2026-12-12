@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Shuffle, Users, Target, Clock, ShieldAlert } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Shuffle, Users, Clock, ShieldAlert } from "lucide-react";
 import type { BehaviorConfig, BehaviorPatch, GameMode } from "../lib/types";
 
 interface Props {
@@ -25,6 +25,11 @@ const DRAW_ORDERS = [
 
 export default function AdvancedBehaviorPanel({ value, onChange, mode, disabled }: Props) {
   const [cooldown, setCooldown] = useState(value.rematch_cooldown);
+
+  useEffect(() => {
+    setCooldown(value.rematch_cooldown);
+  }, [value.rematch_cooldown]);
+
   const set = (patch: BehaviorPatch) => onChange(patch);
 
   return (
@@ -43,10 +48,18 @@ export default function AdvancedBehaviorPanel({ value, onChange, mode, disabled 
             const isDisabled = disabled || (isSpecial && mode !== "rotating" && mode !== "random_once");
             const isActive = value.pairing === p.id;
             return (
-              <button key={p.id} type="button" disabled={isDisabled}
+              <button
+                key={p.id}
+                type="button"
+                disabled={isDisabled}
+                aria-pressed={isActive}
                 onClick={() => set({ pairing: p.id })}
                 className={`text-left rounded-lg p-3 border transition disabled:opacity-40 ${isActive ? "ring-1 ring-[var(--felt)]" : ""}`}
-                style={{ background: isActive ? "color-mix(in oklab, var(--felt) 12%, var(--bg-surface))" : "var(--bg-surface)" }}>
+                style={{
+                  background: isActive ? "color-mix(in oklab, var(--felt) 12%, var(--bg-surface))" : "var(--bg-surface)",
+                  borderColor: isActive ? "var(--felt)" : "var(--border-subtle)",
+                }}
+              >
                 <div className="text-xs font-bold mb-1" style={{ color: isActive ? "var(--felt)" : "var(--text-primary)" }}>
                   {p.label}
                 </div>
@@ -63,8 +76,15 @@ export default function AdvancedBehaviorPanel({ value, onChange, mode, disabled 
         </label>
         <div className="seg">
           {DRAW_ORDERS.map((d) => (
-            <button key={d.id} type="button" className="seg-item" data-on={value.draw_order === d.id}
-              disabled={disabled} onClick={() => set({ draw_order: d.id })} title={d.hint}>
+            <button
+              key={d.id}
+              type="button"
+              className="seg-item"
+              data-on={value.draw_order === d.id}
+              disabled={disabled}
+              onClick={() => set({ draw_order: d.id })}
+              title={d.hint}
+            >
               {d.label}
             </button>
           ))}
@@ -82,13 +102,20 @@ export default function AdvancedBehaviorPanel({ value, onChange, mode, disabled 
             <Clock size={12} /> Cooldown de Reencontro
           </label>
           <div className="flex items-center gap-2">
-            <input type="number" min={0} max={20} value={cooldown} disabled={disabled}
+            <input
+              type="number"
+              min={0}
+              max={20}
+              value={cooldown}
+              disabled={disabled}
               onChange={(e) => {
-                const val = Math.max(0, parseInt(e.target.value) || 0);
+                const raw = parseInt(e.target.value, 10);
+                const val = Number.isNaN(raw) ? 0 : Math.max(0, Math.min(20, raw));
                 setCooldown(val);
                 set({ rematch_cooldown: val });
               }}
-              className="field w-20 text-center font-mono" />
+              className="field w-20 text-center font-mono"
+            />
             <span className="text-xs text-[var(--text-muted)]">
               {cooldown === 0 ? "Evitar para sempre (se possível)" : `Rondas de espera: ${cooldown}`}
             </span>
@@ -100,16 +127,30 @@ export default function AdvancedBehaviorPanel({ value, onChange, mode, disabled 
               <div className="text-sm font-bold flex items-center gap-1.5"><ShieldAlert size={14} /> Reverter qualquer ronda</div>
               <p className="text-[11px] text-[var(--text-muted)] mt-0.5">Permite corrigir resultados de rondas antigas, não só da última.</p>
             </div>
-            <button type="button" className="switch" data-on={value.revert_any_round}
-              disabled={disabled} onClick={() => set({ revert_any_round: !value.revert_any_round })} />
+            <button
+              type="button"
+              className="switch"
+              data-on={value.revert_any_round}
+              aria-pressed={value.revert_any_round}
+              aria-label="Reverter qualquer ronda"
+              disabled={disabled}
+              onClick={() => set({ revert_any_round: !value.revert_any_round })}
+            />
           </div>
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
               <div className="text-sm font-bold flex items-center gap-1.5"><Users size={14} /> Inscrições tardias</div>
               <p className="text-[11px] text-[var(--text-muted)] mt-0.5">Permite adicionar pessoas/equipas depois de o torneio arrancar.</p>
             </div>
-            <button type="button" className="switch" data-on={value.late_registration}
-              disabled={disabled} onClick={() => set({ late_registration: !value.late_registration })} />
+            <button
+              type="button"
+              className="switch"
+              data-on={value.late_registration}
+              aria-pressed={value.late_registration}
+              aria-label="Inscrições tardias"
+              disabled={disabled}
+              onClick={() => set({ late_registration: !value.late_registration })}
+            />
           </div>
         </div>
       </div>

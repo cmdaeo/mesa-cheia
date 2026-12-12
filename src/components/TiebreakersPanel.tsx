@@ -1,5 +1,5 @@
-import { Trash2, Plus } from "lucide-react";
-import { type Tiebreaker } from "../lib/types";
+import { Trash2, Plus, ChevronUp, ChevronDown } from "lucide-react";
+import type { Tiebreaker } from "../lib/types";
 
 const TIEBREAKERS: { id: Tiebreaker; label: string; hint: string }[] = [
   { id: "head_to_head", label: "Confronto Direto", hint: "Resultado direto entre os empatados" },
@@ -40,7 +40,7 @@ export default function TiebreakersPanel({ value, onChange }: Props) {
       <div className="text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)] flex items-center gap-1.5">
         Critérios de Desempate (por ordem de prioridade)
       </div>
-      
+
       {value.length === 0 ? (
         <div className="text-[11px] text-[var(--text-muted)] italic p-3 rounded-lg surface-subtle">
           Nenhum critério adicionado. O sistema usará a ordem padrão.
@@ -48,22 +48,41 @@ export default function TiebreakersPanel({ value, onChange }: Props) {
       ) : (
         <div className="space-y-1.5">
           {value.map((tb, idx) => {
-            const meta = TIEBREAKERS.find((t) => t.id === tb)!;
+            const meta = TIEBREAKERS.find((t) => t.id === tb) ?? { id: tb, label: tb, hint: "" };
             return (
               <div key={tb} className="flex items-center gap-2 p-2 rounded-lg surface-subtle group">
                 <div className="flex flex-col gap-0.5 text-[var(--text-muted)]">
-                  <button onClick={() => move(idx, -1)} disabled={idx === 0} className="hover:text-[var(--text-primary)] disabled:opacity-30">
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="m18 15-6-6-6 6"/></svg>
+                  <button
+                    type="button"
+                    onClick={() => move(idx, -1)}
+                    disabled={idx === 0}
+                    aria-label="Subir prioridade"
+                    className="hover:text-[var(--text-primary)] disabled:opacity-30"
+                  >
+                    <ChevronUp size={13} />
                   </button>
-                  <button onClick={() => move(idx, 1)} disabled={idx === value.length - 1} className="hover:text-[var(--text-primary)] disabled:opacity-30">
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="m6 9 6 6 6-6"/></svg>
+                  <button
+                    type="button"
+                    onClick={() => move(idx, 1)}
+                    disabled={idx === value.length - 1}
+                    aria-label="Descer prioridade"
+                    className="hover:text-[var(--text-primary)] disabled:opacity-30"
+                  >
+                    <ChevronDown size={13} />
                   </button>
                 </div>
                 <div className="flex-1 min-w-0">
-                  <div className="text-xs font-bold truncate">{idx + 1}º: {meta.label}</div>
-                  <div className="text-[10px] text-[var(--text-muted)] truncate">{meta.hint}</div>
+                  <div className="text-xs font-bold truncate">
+                    {idx + 1}º: {meta.label}
+                  </div>
+                  {meta.hint && <div className="text-[10px] text-[var(--text-muted)] truncate">{meta.hint}</div>}
                 </div>
-                <button onClick={() => remove(idx)} className="opacity-0 group-hover:opacity-100 p-1.5 rounded hover:bg-[var(--bg-hover)] text-[var(--clay)] transition">
+                <button
+                  type="button"
+                  onClick={() => remove(idx)}
+                  aria-label={`Remover ${meta.label}`}
+                  className="opacity-70 group-hover:opacity-100 p-1.5 rounded hover:bg-[var(--bg-hover)] text-[var(--clay)] transition"
+                >
                   <Trash2 size={14} />
                 </button>
               </div>
@@ -76,12 +95,21 @@ export default function TiebreakersPanel({ value, onChange }: Props) {
         <div className="relative">
           <select
             className="w-full h-9 px-3 pr-8 rounded-md border border-[var(--border-strong)] bg-[var(--bg-canvas)] text-xs appearance-none cursor-pointer"
-            onChange={(e) => { if (e.target.value) { add(e.target.value as Tiebreaker); e.target.value = ""; } }}
+            onChange={(e) => {
+              if (e.target.value) {
+                add(e.target.value as Tiebreaker);
+                e.target.value = "";
+              }
+            }}
             value=""
           >
-            <option value="" disabled>Adicionar critério...</option>
+            <option value="" disabled>
+              Adicionar critério...
+            </option>
             {available.map((t) => (
-              <option key={t.id} value={t.id}>{t.label}</option>
+              <option key={t.id} value={t.id}>
+                {t.label}
+              </option>
             ))}
           </select>
           <Plus size={14} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] pointer-events-none" />

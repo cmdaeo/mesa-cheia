@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { Maximize2, Minimize2, X, Clock, Trophy, RotateCcw, Sun, Moon, Sparkles, Eye, Table2 } from "lucide-react";
 import { api, isDesktop } from "../lib/api";
-import { getTournamentConfig, type Match, type Player, type TeamWithPlayers, type Tournament as T } from "../lib/types";
+import { getTournamentConfig, type Match, type Player, type TeamView, type Tournament as T } from "../lib/types";
 import {
   eliminatedTeams, formatClock, formatElapsed, groupByRound, isBracket, isBye, isLeague,
   knockoutChampion, modeMeta, roundName, roundsOf, sortPlayers, sortTeams, standingsValue, teamLabel,
@@ -29,8 +29,9 @@ export default function BigScreen() {
   const tid = Number(id);
   const [t, setT] = useState<T | null>(null);
   const [matches, setMatches] = useState<Match[]>([]);
-  const [teams, setTeams] = useState<TeamWithPlayers[]>([]);
+  const [teams, setTeams] = useState<TeamView[]>([]);
   const [players, setPlayers] = useState<Player[]>([]);
+  const [tableNames, setTableNames] = useState<Record<number, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [fs, setFs] = useState(false);
@@ -47,13 +48,30 @@ export default function BigScreen() {
 
   const refresh = useCallback(async () => {
     try {
-      const [tt, ms, ts, ps] = await Promise.all([
-        api.getTournament(tid), api.listMatches(tid), api.listTeams(tid), api.listPlayers(tid),
+      const [tt, ms, ts, ps, dash] = await Promise.all([
+        api.getTournament(tid),
+        api.listMatches(tid),
+        api.listTeams(tid),
+        api.listPlayers(tid),
+        api.getTvDashboard(tid).catch(() => null),
       ]);
-      setT(tt); setMatches(ms); setTeams(ts); setPlayers(ps); setError(null);
+      setT(tt);
+      setMatches(ms);
+      setTeams(ts);
+      setPlayers(ps);
+      if (dash) {
+        const names: Record<number, string> = {};
+        for (const v of [...dash.active_matches, ...dash.up_next]) {
+          if (v.table_name) names[v.match_id] = v.table_name;
+        }
+        setTableNames(names);
+      }
+      setError(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
-    } finally { setLoading(false); }
+    } finally {
+      setLoading(false);
+    }
   }, [tid]);
 
   useEffect(() => { if (Number.isFinite(tid) && tid > 0) refresh(); }, [tid, refresh]);
@@ -104,7 +122,7 @@ export default function BigScreen() {
     [rounds, byRound]
   );
   const cur = byRound[current] ?? [];
-  const byId = useMemo(() => new Map(teams.map((x) => [x.team.id, x])), [teams]);
+  const byId = useMemo(() => new Map(teams.map((x) => [x.id, x])), [teams]);
   const rankedTeams = useMemo(() => sortTeams(teams, mode, s), [teams, mode, s]);
   const rankedPlayers = useMemo(() => sortPlayers(players, s), [players, s]);
   const playing = cur.filter((m) => m.status === "playing");
@@ -125,7 +143,7 @@ export default function BigScreen() {
         const p = rankedPlayers.find((x) => progressOf(x) >= s.target_wins);
         if (p) return p.name;
       } else {
-        const x = rankedTeams.find((v) => progressOf(v.team) >= s.target_wins);
+        const x = rankedTeams.find((v) => progressOf(v) >= s.target_wins);
         if (x) return teamLabel(x);
       }
     }
@@ -142,6 +160,9 @@ export default function BigScreen() {
     return () => clearInterval(h);
   }, [dock.rotate, pages]);
   const shown = playing.slice(page * perPage, page * perPage + perPage);
+
+  const tableLabel = (m: Match) =>
+    tableNames[m.id] ?? `MESA ${String(m.table_no).padStart(2, "0")}`;
 
   async function toggleFs() {
     try {
@@ -279,8 +300,8 @@ export default function BigScreen() {
                       style={dock.spotlight ? { boxShadow: "var(--glow)", borderColor: "color-mix(in oklab, var(--felt) 45%, var(--border-subtle))" } : undefined}
                     >
                       <div className="px-[0.9em] py-[0.55em] bg-[var(--text-primary)] text-[var(--bg-surface)] flex items-center justify-between font-mono">
-                        <span className="text-[1.05em] font-black tracking-wide flex items-center gap-1.5">
-                          <Table2 size={14} />MESA {String(m.table_no).padStart(2, "0")}
+                        <span className="text-[1.05em] font-black tracking-wide flex items-center gap-1.5 uppercase">
+                          <Table2 size={14} />{tableLabel(m)}
                         </span>
                         <span className="flex items-center gap-1.5 text-[0.8em] font-bold opacity-90 tabular-nums">
                           <Clock size={13} />{formatElapsed(m.started_at ? now / 1000 - m.started_at : 0)}
@@ -318,8 +339,8 @@ export default function BigScreen() {
                   <div className="grid gap-[0.6em]" style={{ gridTemplateColumns: `repeat(${Math.min(3, dock.columns + 1)}, minmax(0,1fr))` }}>
                     {pending.slice(0, 9).map((m) => (
                       <div key={m.id} className="surface-subtle rounded-lg px-[0.8em] py-[0.6em] text-[0.75em]">
-                        <div className="font-mono font-bold mb-0.5" style={{ color: meta.hue }}>
-                          MESA {String(m.table_no).padStart(2, "0")}
+                        <div className="font-mono font-bold mb-0.5 uppercase" style={{ color: meta.hue }}>
+                          {tableLabel(m)}
                         </div>
                         <div className="font-semibold truncate">
                           {teamLabel(byId.get(m.team_a_id), m.team_a_id)} vs{" "}
@@ -351,11 +372,11 @@ export default function BigScreen() {
                         </div>
                       ))
                     : rankedTeams.map((x, i) => {
-                        const champ = champId === x.team.id || (finished && i === 0 && !!champName);
-                        const gone = out.has(x.team.id);
+                        const champ = champId === x.id || (finished && i === 0 && !!champName);
+                        const gone = out.has(x.id);
                         return (
                           <div
-                            key={x.team.id}
+                            key={x.id}
                             className="flex items-center gap-3 px-[1em] py-[0.6em]"
                             style={gone && !champ ? { opacity: 0.45 } : undefined}
                           >
@@ -363,7 +384,7 @@ export default function BigScreen() {
                             <span className="flex-1 min-w-0 truncate font-bold">{teamLabel(x)}</span>
                             {champ && <span>🏆</span>}
                             <span className="font-mono font-black tabular-nums" style={{ color: champ ? "var(--brass)" : "var(--felt)" }}>
-                              {standingsValue(x.team, mode, s)}
+                              {standingsValue(x, mode, s)}
                             </span>
                           </div>
                         );
@@ -449,28 +470,3 @@ function Toggle({ label, on, onClick, icon, hue }: { label: string; on: boolean;
     </button>
   );
 }
-
-// Substitui o refresh() por esta versão que usa o endpoint TvDashboard:
-const refresh = useCallback(async () => {
-  try {
-    const [tt, ms, ts, ps, dash] = await Promise.all([
-      api.getTournament(tid),
-      api.listMatches(tid),
-      api.listTeams(tid),
-      api.listPlayers(tid),
-      api.getTvDashboard(tid).catch(() => null),
-    ]);
-    setT(tt); setMatches(ms); setTeams(ts); setPlayers(ps);
-    if (dash) {
-      // Usa nomes de mesas do dashboard (suporta mesas nomeadas)
-      setMatches((prev) => prev.map((m) => {
-        const view = dash.active_matches.find((v) => v.match_id === m.id)
-          ?? dash.up_next.find((v) => v.match_id === m.id);
-        return view ? { ...m, table_name: view.table_name } : m;
-      }));
-    }
-    setError(null);
-  } catch (e) {
-    setError(e instanceof Error ? e.message : String(e));
-  } finally { setLoading(false); }
-}, [tid]);

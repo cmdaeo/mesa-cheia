@@ -1,7 +1,16 @@
 import {
-  POINTS_MAX, SCORE_MAX,
-  type GameMode, type Player, type ScoringConfig, type ScoringPatch,
-  type ScoreMode, type ScoreUnit, type TeamWithPlayers, type Victory,
+  POINTS_MAX,
+  SCORE_MAX,
+  type GameMode,
+  type Match,
+  type Player,
+  type ScoringConfig,
+  type ScoringPatch,
+  type ScoreMode,
+  type ScoreUnit,
+  type TeamView,
+  type Tiebreaker,
+  type Victory,
 } from "./types";
 
 export const UNITS: Array<{ id: ScoreUnit; label: string; short: string; hint: string }> = [
@@ -30,12 +39,15 @@ export const isClosedMode = (m: string) => m === "knockout" || m === "league";
 export function defaultScoring(mode: GameMode | string): ScoringConfig {
   const closed = isClosedMode(mode);
   return {
-    unit: "team", mode: "free",
+    unit: "team",
+    mode: "free",
     target: mode === "knockout" ? 11 : 120,
     allow_draws: mode === "league",
     win_points: closed ? 3 : 1,
     draw_points: closed ? 1 : 0,
-    loss_points: 0, victory: "wins", target_wins: 10,
+    loss_points: 0,
+    victory: "wins",
+    target_wins: 10,
   };
 }
 
@@ -81,17 +93,30 @@ export function scoringPatch(next: ScoringConfig, prev: ScoringConfig): ScoringP
 }
 
 export function rulerChanged(next: ScoringConfig, prev: ScoringConfig) {
-  return next.unit !== prev.unit || next.mode !== prev.mode ||
-    (next.mode !== "free" && next.target !== prev.target);
+  return (
+    next.unit !== prev.unit ||
+    next.mode !== prev.mode ||
+    (next.mode !== "free" && next.target !== prev.target)
+  );
 }
 
 export const totalOf = (s: ScoringConfig, raw: number, members: number) =>
   s.unit === "player" ? Math.max(0, Math.round(raw)) * Math.max(1, members) : Math.max(0, Math.round(raw));
 
-export interface Resolved { a: number; b: number; error: string | null; winner: "a" | "b" | "draw" | null }
+export interface Resolved {
+  a: number;
+  b: number;
+  error: string | null;
+  winner: "a" | "b" | "draw" | null;
+}
 
 export function resolveScore(
-  s: ScoringConfig, rawA: number, rawB: number, sizeA: number, sizeB: number, mode: GameMode | string
+  s: ScoringConfig,
+  rawA: number,
+  rawB: number,
+  sizeA: number,
+  sizeB: number,
+  mode: GameMode | string
 ): Resolved {
   const a = totalOf(s, rawA, sizeA);
   const b = totalOf(s, rawB, sizeB);
@@ -104,38 +129,219 @@ export function resolveScore(
   else if (s.mode === "race" && Math.max(a, b) < s.target)
     error = `O vencedor tem de chegar a ${s.target}.`;
   else if (a === b && !s.allow_draws)
-    error = mode === "knockout"
-      ? "Eliminatória não admite empates - alguém tem de passar."
-      : "Empates estão desligados neste torneio.";
+    error =
+      mode === "knockout"
+        ? "Eliminatória não admite empates - alguém tem de passar."
+        : "Empates estão desligados neste torneio.";
   const winner = a === b ? "draw" : a > b ? "a" : "b";
   return { a, b, error, winner: error ? null : winner };
 }
 
-export const pointsOf = (s: ScoringConfig, t: { wins: number; draws: number; losses: number }) =>
-  t.wins * s.win_points + t.draws * s.draw_points + t.losses * s.loss_points;
+export interface ResolvedSets {
+  setsA: number;
+  setsB: number;
+  pointsA: number;
+  pointsB: number;
+  error: string | null;
+  winner: "a" | "b" | null;
+}
 
-export function sortTeamsBy(teams: TeamWithPlayers[], s: ScoringConfig, mode: string) {
+/** Valida e contabiliza sets (Best-of-X) para jogos multi-set */
+export function resolveSets(sets: [number, number][], bestOf?: number): ResolvedSets {
+  let setsA = 0;
+  let setsB = 0;
+  let pointsA = 0;
+  let pointsB = 0;
+
+  if (!sets.length) {
+    return { setsA: 0, setsB: 0, pointsA: 0, pointsB: 0, error: "Adiciona pelo menos 1 set.", winner: null };
+  }
+
+  for (let i = 0; i < sets.length; i++) {
+    const [sa, sb] = sets[i];
+    if (sa < 0 || sb < 0 || sa > SCORE_MAX || sb > SCORE_MAX) {
+      return {
+        setsA,
+        setsB,
+        pointsA,
+        pointsB,
+        error: `Set ${i + 1}: pontuação inválida.`,
+        winner: null,
+      };
+    }
+    if (sa === sb) {
+      return {
+        setsA,
+        setsB,
+        pointsA,
+        pointsB,
+        error: `Set ${i + 1}: um set não pode terminar empatado.`,
+        winner: null,
+      };
+    }
+    pointsA += sa;
+    pointsB += sb;
+    if (sa > sb) setsA++;
+    else setsB++;
+  }
+
+  if (setsA === setsB) {
+    return {
+      setsA,
+      setsB,
+      pointsA,
+      pointsB,
+      error: "Empate em sets - adiciona um set decisivo.",
+      winner: null,
+    };
+  }
+
+  if (bestOf && bestOf > 0) {
+    const needed = Math.ceil(bestOf / 2);
+    if (Math.max(setsA, setsB) < needed) {
+      return {
+        setsA,
+        setsB,
+        pointsA,
+        pointsB,
+        error: `Melhor de ${bestOf}: o vencedor precisa de ${needed} set(s).`,
+        winner: null,
+      };
+    }
+  }
+
+  return {
+    setsA,
+    setsB,
+    pointsA,
+    pointsB,
+    error: null,
+    winner: setsA > setsB ? "a" : "b",
+  };
+}
+
+export const pointsOf = (
+  s: ScoringConfig,
+  t: { wins: number; draws: number; losses: number; penalty_points?: number }
+) =>
+  t.wins * s.win_points +
+  t.draws * s.draw_points +
+  t.losses * s.loss_points +
+  (t.penalty_points ?? 0);
+
+function compareHeadToHead(aId: number, bId: number, matches: Match[]): number {
+  let aScore = 0;
+  let bScore = 0;
+  let aDiff = 0;
+  for (const m of matches) {
+    if (m.status !== "finished" || m.score_a === null || m.score_b === null) continue;
+    if (m.team_a_id === aId && m.team_b_id === bId) {
+      if (m.score_a > m.score_b) aScore += 2;
+      else if (m.score_b > m.score_a) bScore += 2;
+      else {
+        aScore += 1;
+        bScore += 1;
+      }
+      aDiff += m.score_a - m.score_b;
+    } else if (m.team_a_id === bId && m.team_b_id === aId) {
+      if (m.score_b > m.score_a) aScore += 2;
+      else if (m.score_a > m.score_b) bScore += 2;
+      else {
+        aScore += 1;
+        bScore += 1;
+      }
+      aDiff += m.score_b - m.score_a;
+    }
+  }
+  return bScore - aScore || -aDiff;
+}
+
+function buchholzOf(teamId: number, matches: Match[], primaryByTeam: Map<number, number>): number {
+  let sum = 0;
+  for (const m of matches) {
+    if (m.status !== "finished") continue;
+    if (m.team_a_id === teamId && m.team_b_id && m.team_b_id > 0) {
+      sum += primaryByTeam.get(m.team_b_id) ?? 0;
+    } else if (m.team_b_id === teamId && m.team_a_id > 0) {
+      sum += primaryByTeam.get(m.team_a_id) ?? 0;
+    }
+  }
+  return sum;
+}
+
+export function sortTeamsBy(
+  teams: TeamView[],
+  s: ScoringConfig,
+  mode: string,
+  tiebreakers?: Tiebreaker[],
+  matches?: Match[]
+) {
   const byPoints = mode === "league" || s.victory === "points";
-  const key = (t: TeamWithPlayers) => (byPoints ? pointsOf(s, t.team) : t.team.wins);
-  return [...teams].sort((a, b) =>
-    key(b) - key(a) ||
-    b.team.points_for - b.team.points_against - (a.team.points_for - a.team.points_against) ||
-    b.team.points_for - a.team.points_for ||
-    a.team.id - b.team.id);
+  const key = (t: TeamView) => (byPoints ? pointsOf(s, t) : t.wins);
+  const chain: Tiebreaker[] =
+    tiebreakers && tiebreakers.length > 0 ? tiebreakers : ["point_diff", "points_for"];
+
+  const primaryMap = new Map<number, number>();
+  for (const t of teams) primaryMap.set(t.id, key(t));
+
+  return [...teams].sort((a, b) => {
+    const primary = key(b) - key(a);
+    if (primary !== 0) return primary;
+
+    for (const tb of chain) {
+      let cmp = 0;
+      switch (tb) {
+        case "point_diff":
+          cmp =
+            b.points_for -
+            b.points_against -
+            (a.points_for - a.points_against);
+          break;
+        case "points_for":
+          cmp = b.points_for - a.points_for;
+          break;
+        case "points_against":
+          cmp = a.points_against - b.points_against;
+          break;
+        case "wins":
+          cmp = b.wins - a.wins;
+          break;
+        case "head_to_head":
+          if (matches) cmp = compareHeadToHead(a.id, b.id, matches);
+          break;
+        case "buchholz":
+          if (matches) {
+            cmp =
+              buchholzOf(b.id, matches, primaryMap) -
+              buchholzOf(a.id, matches, primaryMap);
+          }
+          break;
+      }
+      if (cmp !== 0) return cmp;
+    }
+
+    return a.id - b.id;
+  });
 }
 
 export function sortPlayersBy(players: Player[], s: ScoringConfig) {
-  return [...players].sort((a, b) =>
-    pointsOf(s, b) - pointsOf(s, a) ||
-    b.wins - a.wins ||
-    b.points_for - b.points_against - (a.points_for - a.points_against) ||
-    a.name.localeCompare(b.name, "pt"));
+  return [...players].sort(
+    (a, b) =>
+      pointsOf(s, b) - pointsOf(s, a) ||
+      b.wins - a.wins ||
+      b.points_for - b.points_against - (a.points_for - a.points_against) ||
+      a.name.localeCompare(b.name, "pt")
+  );
 }
 
 export function rulerLabel(s: ScoringConfig) {
   const unit = s.unit === "player" ? "por pessoa" : "por equipa";
-  const m = s.mode === "free" ? "marcador livre"
-    : s.mode === "race" ? `primeiro a ${s.target}` : `total de ${s.target}`;
+  const m =
+    s.mode === "free"
+      ? "marcador livre"
+      : s.mode === "race"
+        ? `primeiro a ${s.target}`
+        : `total de ${s.target}`;
   return `${m} · ${unit}`;
 }
 
@@ -151,12 +357,15 @@ export function scoringSentence(s: ScoringConfig, mode: string, teamSize: number
   const who = s.unit === "player" ? "cada pessoa" : "cada equipa";
   if (s.mode === "free") out.push(`Lanças o marcador de ${who}; ganha o lado com mais. Não há alvo a atingir.`);
   if (s.mode === "race") out.push(`Lanças o marcador de ${who}; o jogo só é aceite quando um lado chega a ${s.target}.`);
-  if (s.mode === "split") out.push(`Os dois lados dividem sempre ${s.target} pontos. Mexer num lado ajusta o outro automaticamente.`);
+  if (s.mode === "split")
+    out.push(`Os dois lados dividem sempre ${s.target} pontos. Mexer num lado ajusta o outro automaticamente.`);
   if (s.unit === "player" && s.mode !== "split")
     out.push(`Com ${teamSize} pessoa(s) por equipa, cada ponto lançado vale ${teamSize} no marcador da equipa.`);
-  out.push(s.allow_draws && mode !== "knockout"
-    ? `Empates permitidos: ${s.draw_points} ponto(s) para cada lado.`
-    : "Empates não são aceites - o jogo tem de ter um vencedor.");
+  out.push(
+    s.allow_draws && mode !== "knockout"
+      ? `Empates permitidos: ${s.draw_points} ponto(s) para cada lado.`
+      : "Empates não são aceites - o jogo tem de ter um vencedor."
+  );
   out.push(`Tabela: vitória ${s.win_points} · empate ${s.draw_points} · derrota ${s.loss_points}.`);
   if (mode === "knockout") out.push("O torneio fecha quando a final for jogada. A tabela só ordena o percurso.");
   else if (mode === "league") out.push("O torneio fecha na última jornada. Ganha quem somar mais pontos.");
@@ -164,7 +373,11 @@ export function scoringSentence(s: ScoringConfig, mode: string, teamSize: number
   return out;
 }
 
-export function victoryProgress(s: ScoringConfig, t: { wins: number; draws: number; losses: number }, mode: string) {
+export function victoryProgress(
+  s: ScoringConfig,
+  t: { wins: number; draws: number; losses: number; penalty_points?: number },
+  mode: string
+) {
   if (isClosedMode(mode)) return null;
   return {
     value: s.victory === "points" ? pointsOf(s, t) : t.wins,

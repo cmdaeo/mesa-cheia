@@ -51,6 +51,7 @@ export default function AppShell({
         >
           {showBack ? (
             <button
+              type="button"
               onClick={() => navigate(backTo)}
               className="w-10 h-10 rounded-xl flex items-center justify-center hover:bg-[var(--bg-hover)] transition text-[var(--text-secondary)]"
               aria-label="Voltar"
@@ -89,6 +90,7 @@ export default function AppShell({
 
             {!isDesktop && hasPassword && (
               <button
+                type="button"
                 onClick={() => (isAdmin ? signOut() : setShowLogin(true))}
                 className="hidden sm:flex btn"
                 style={
@@ -96,7 +98,7 @@ export default function AppShell({
                     ? { color: "var(--felt)", borderColor: "var(--felt)" }
                     : undefined
                 }
-                title={isAdmin ? "Sessão iniciada" : "Entrar como operador"}
+                title={isAdmin ? "Terminar sessão de operador" : "Entrar como operador"}
               >
                 {isAdmin ? <Unlock size={14} /> : <Lock size={14} />}
                 {isAdmin ? "Operador" : "Entrar"}
@@ -104,19 +106,23 @@ export default function AppShell({
             )}
             {!isDesktop && hasPassword && (
               <button
+                type="button"
                 onClick={() => (isAdmin ? signOut() : setShowLogin(true))}
                 className="sm:hidden w-9 h-9 rounded-lg flex items-center justify-center surface-subtle"
                 style={isAdmin ? { color: "var(--felt)" } : undefined}
-                title={isAdmin ? "Sessão iniciada" : "Entrar como operador"}
+                title={isAdmin ? "Terminar sessão de operador" : "Entrar como operador"}
+                aria-label={isAdmin ? "Terminar sessão de operador" : "Entrar como operador"}
               >
                 {isAdmin ? <Unlock size={16} /> : <Lock size={16} />}
               </button>
             )}
 
             <button
+              type="button"
               onClick={() => setTheme(toggleTheme())}
               className="w-9 h-9 rounded-lg hover:bg-[var(--bg-hover)] flex items-center justify-center text-[var(--text-secondary)] transition"
               title={theme === "dark" ? "Mudar para claro" : "Mudar para escuro"}
+              aria-label={theme === "dark" ? "Mudar para claro" : "Mudar para escuro"}
             >
               {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
             </button>

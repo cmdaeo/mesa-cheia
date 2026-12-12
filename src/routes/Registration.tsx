@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { Play, ClipboardPaste, Users, Plus, Trash2, Settings2, AlertTriangle, Loader2 } from "lucide-react";
 import { api } from "../lib/api";
-import { getTournamentConfig, type Player, type TeamWithPlayers, type Tournament } from "../lib/types";
+import { getTournamentConfig, type Player, type TeamView, type Tournament } from "../lib/types";
 import { formatShape, isClosed, isIndividual, modeMeta, teamLabel } from "../lib/domain";
 import { PLAYBOOK } from "../lib/playbook";
 import AppShell from "../components/AppShell";
@@ -19,7 +19,7 @@ export default function Registration() {
 
   const [t, setT] = useState<Tournament | null>(null);
   const [players, setPlayers] = useState<Player[]>([]);
-  const [teams, setTeams] = useState<TeamWithPlayers[]>([]);
+  const [teams, setTeams] = useState<TeamView[]>([]);
   const [members, setMembers] = useState<string[]>(["", ""]);
   const [teamName, setTeamName] = useState("");
   const [solo, setSolo] = useState("");
@@ -125,11 +125,11 @@ export default function Registration() {
     finally { setBusy(false); }
   }
 
-  async function removeTeam(x: TeamWithPlayers) {
-    const label = teamLabel(x), names = x.members.map((m) => m.name), saved = x.team.name;
-    setTeams((l) => l.filter((y) => y.team.id !== x.team.id));
+  async function removeTeam(x: TeamView) {
+    const label = teamLabel(x), names = x.members.map((m) => m.name), saved = x.name;
+    setTeams((l) => l.filter((y) => y.id !== x.id));
     try {
-      await api.removeTeam(x.team.id);
+      await api.removeTeam(x.id);
       toast.undo(`"${label}" removida`, async () => {
         try { await api.addTeam(tid, names, saved); await refresh(); toast.success("Equipa reposta"); }
         catch (e) { toast.error(e instanceof Error ? e.message : String(e)); }
@@ -285,10 +285,10 @@ export default function Registration() {
           ) : (
             <div className="surface-card rounded-xl divide-y divide-[var(--border-subtle)] overflow-hidden">
               {teams.map((x, i) => (
-                <div key={x.team.id} className="flex items-start gap-3 px-4 py-3">
+                <div key={x.id} className="flex items-start gap-3 px-4 py-3">
                   <span className="w-7 text-xs font-mono text-[var(--text-muted)] pt-1">#{String(i + 1).padStart(2, "0")}</span>
                   <div className="min-w-0 flex-1">
-                    {x.team.name && <div className="text-sm font-bold truncate mb-1">{x.team.name}</div>}
+                    {x.name && <div className="text-sm font-bold truncate mb-1">{x.name}</div>}
                     <div className="flex flex-wrap gap-1">
                       {x.members.map((m) => <span key={m.player_id} className="px-2 py-0.5 rounded text-[11px] font-medium surface-subtle">{m.name}</span>)}
                     </div>

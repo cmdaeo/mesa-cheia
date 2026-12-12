@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Download, Database, FileText, FileJson, Loader2 } from "lucide-react";
-import { api } from "../lib/api";
+import { api, isDesktop } from "../lib/api";
 import { toast } from "../lib/toast";
+import { useAuth } from "../lib/auth";
 
 export default function ExportMenu({
   tournamentId,
@@ -13,6 +14,8 @@ export default function ExportMenu({
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const ref = useRef<HTMLDivElement>(null);
+  const { isAdmin } = useAuth();
+  const canBackup = isDesktop || isAdmin;
 
   useEffect(() => {
     if (!open) return;
@@ -85,6 +88,7 @@ export default function ExportMenu({
     label: string;
   }) => (
     <button
+      type="button"
       onClick={() => run(kind)}
       disabled={!!busy}
       className="w-full text-left px-3 py-2 text-xs rounded-md hover:bg-[var(--bg-hover)] flex items-center gap-2 text-[var(--text-secondary)] disabled:opacity-50 transition"
@@ -97,16 +101,27 @@ export default function ExportMenu({
 
   return (
     <div className="relative" ref={ref}>
-      <button onClick={() => setOpen((v) => !v)} className="btn" title="Exportar e cópias de segurança">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        aria-haspopup="menu"
+        className="btn"
+        title="Exportar e cópias de segurança"
+      >
         <Download size={14} />
         <span className="hidden sm:inline">Exportar</span>
       </button>
       {open && (
-        <div className="absolute right-0 mt-1 w-60 rounded-lg surface-overlay z-50 p-1 animate-rise">
+        <div role="menu" className="absolute right-0 mt-1 w-60 rounded-lg surface-overlay z-50 p-1 animate-rise">
           <Item kind="csv" icon={<FileText size={13} />} label="Classificação + jogos (CSV)" />
           <Item kind="json" icon={<FileJson size={13} />} label="Arquivo completo (JSON)" />
-          <div className="my-1 border-t border-[var(--border-subtle)]" />
-          <Item kind="backup" icon={<Database size={13} />} label="Backup manual da base" />
+          {canBackup && (
+            <>
+              <div className="my-1 border-t border-[var(--border-subtle)]" />
+              <Item kind="backup" icon={<Database size={13} />} label="Backup manual da base" />
+            </>
+          )}
         </div>
       )}
     </div>

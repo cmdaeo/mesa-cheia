@@ -18,6 +18,8 @@ pub enum DbError {
     NotFound,
     #[error("PIN inválido ou expirado")]
     InvalidPin,
+    #[error("{0}")]
+    Internal(String),
 }
 
 pub mod backup;
@@ -58,8 +60,8 @@ impl AppDb {
 
     fn migrate(conn: &mut Connection) -> Result<(), DbError> {
         let tx = conn.transaction()?;
-        
-        // 1. Create all tables with Phase 1-5 columns natively included
+
+        // 1. Create all tables with Phase 1-6 columns natively included
         tx.execute_batch(
             r#"
             CREATE TABLE IF NOT EXISTS tournaments (
@@ -95,6 +97,21 @@ impl AppDb {
                 player_a_id INTEGER NOT NULL, player_b_id INTEGER NOT NULL,
                 round INTEGER NOT NULL, team_id INTEGER NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS tournament_stages (
+                id INTEGER PRIMARY KEY,
+                tournament_id INTEGER NOT NULL,
+                stage_index INTEGER NOT NULL,
+                name TEXT NOT NULL,
+                format TEXT NOT NULL,
+                team_size INTEGER NOT NULL,
+                team_formation_json TEXT NOT NULL,
+                advancement_json TEXT NOT NULL,
+                scoring_override_json TEXT,
+                scheduling_policy_json TEXT NOT NULL,
+                match_priority INTEGER NOT NULL DEFAULT 100,
+                status TEXT NOT NULL DEFAULT 'pending',
+                FOREIGN KEY(tournament_id) REFERENCES tournaments(id) ON DELETE CASCADE
+            );
             CREATE TABLE IF NOT EXISTS matches (
                 id INTEGER PRIMARY KEY, tournament_id INTEGER NOT NULL, round INTEGER NOT NULL,
                 table_no INTEGER NOT NULL DEFAULT 0, bracket_position INTEGER,
@@ -121,21 +138,6 @@ impl AppDb {
                 PRIMARY KEY (player_id, pref_type, target_id),
                 FOREIGN KEY(player_id) REFERENCES players(id) ON DELETE CASCADE
             );
-            CREATE TABLE IF NOT EXISTS tournament_stages (
-                id INTEGER PRIMARY KEY,
-                tournament_id INTEGER NOT NULL,
-                stage_index INTEGER NOT NULL,
-                name TEXT NOT NULL,
-                format TEXT NOT NULL,
-                team_size INTEGER NOT NULL,
-                team_formation_json TEXT NOT NULL,
-                advancement_json TEXT NOT NULL,
-                scoring_override_json TEXT,
-                scheduling_policy_json TEXT NOT NULL,
-                match_priority INTEGER NOT NULL DEFAULT 100,
-                status TEXT NOT NULL DEFAULT 'pending',
-                FOREIGN KEY(tournament_id) REFERENCES tournaments(id) ON DELETE CASCADE
-            );
             CREATE TABLE IF NOT EXISTS stage_participants (
                 id INTEGER PRIMARY KEY,
                 stage_id INTEGER NOT NULL,
@@ -150,7 +152,7 @@ impl AppDb {
                 id INTEGER PRIMARY KEY, ts INTEGER NOT NULL, actor TEXT NOT NULL,
                 action TEXT NOT NULL, entity TEXT NOT NULL, entity_id INTEGER, detail TEXT
             );
-            
+
             -- Indexes
             CREATE INDEX IF NOT EXISTS idx_matches ON matches(tournament_id, round, status);
             CREATE INDEX IF NOT EXISTS idx_matches_table ON matches(table_id, status);
@@ -165,7 +167,7 @@ impl AppDb {
             CREATE INDEX IF NOT EXISTS idx_pins_expires ON table_referee_pins(expires_at);
             "#,
         )?;
-        
+
         // 2. Incremental migrations for existing legacy databases (safely ignored if columns exist)
         let _ = tx.execute("ALTER TABLE tournaments ADD COLUMN seed INTEGER NOT NULL DEFAULT 0", []);
         let _ = tx.execute("ALTER TABLE matches ADD COLUMN assigned_at INTEGER", []);
@@ -178,8 +180,6 @@ impl AppDb {
         let _ = tx.execute("ALTER TABLE matches ADD COLUMN sets_json TEXT", []);
         let _ = tx.execute("ALTER TABLE players ADD COLUMN pot INTEGER NOT NULL DEFAULT 0", []);
         let _ = tx.execute("ALTER TABLE matches ADD COLUMN table_id INTEGER", []);
-        
-        // Phase 5 additions for legacy DBs
         let _ = tx.execute("ALTER TABLE teams ADD COLUMN penalty_points INTEGER NOT NULL DEFAULT 0", []);
         let _ = tx.execute("ALTER TABLE players ADD COLUMN penalty_points INTEGER NOT NULL DEFAULT 0", []);
         let _ = tx.execute("ALTER TABLE matches ADD COLUMN stage TEXT NOT NULL DEFAULT 'main'", []);
@@ -187,15 +187,15 @@ impl AppDb {
 
         // 3. Data backfills and integrity fixes
         let _ = tx.execute(
-            "INSERT OR IGNORE INTO team_members (team_id, player_id, slot) 
+            "INSERT OR IGNORE INTO team_members (team_id, player_id, slot)
              SELECT id, player_a_id, 1 FROM teams WHERE player_a_id IS NOT NULL AND player_a_id > 0", []);
         let _ = tx.execute(
-            "INSERT OR IGNORE INTO team_members (team_id, player_id, slot) 
+            "INSERT OR IGNORE INTO team_members (team_id, player_id, slot)
              SELECT id, player_b_id, 2 FROM teams WHERE player_b_id IS NOT NULL AND player_b_id > 0", []);
         let _ = tx.execute(
-            "UPDATE matches SET bracket_position = table_no 
+            "UPDATE matches SET bracket_position = table_no
              WHERE bracket_position IS NULL AND tournament_id IN (SELECT id FROM tournaments WHERE mode = 'knockout')", []);
-        
+
         // Phase 4: Backfill legacy table_no into named tables
         let tournaments: Vec<i64> = {
             let mut s = tx.prepare("SELECT id FROM tournaments")?;
@@ -219,18 +219,19 @@ impl AppDb {
                 }
             }
         }
-        
+
         tx.commit()?;
         Ok(())
     }
 
-    pub fn run_migrations_on(conn: &mut Connection) -> Result<(), DbError> { 
-        Self::migrate(conn) 
+    #[cfg(test)]
+    pub fn run_migrations_on(conn: &mut Connection) -> Result<(), DbError> {
+        Self::migrate(conn)
     }
 }
 
-pub fn checkpoint(conn: &Connection) { 
-    let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);"); 
+pub fn checkpoint(conn: &Connection) {
+    let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
 }
 
 pub fn audit(conn: &Connection, actor: &str, action: &str, entity: &str, entity_id: Option<i64>, detail: Option<&str>) {

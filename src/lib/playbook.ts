@@ -32,7 +32,7 @@ export interface Playbook {
 
 const TABLE_FLOW: FlowStep = {
   actor: "mesa",
-  title: "Mesa → partida → resultado",
+  title: "Mesa -> partida -> resultado",
   detail:
     "O jogo nasce «Sem mesa». Atribuis um número (fica «À espera»), carregas em «Começar partida» (fica «A jogar») e só então podes lançar o marcador. Uma mesa só aceita uma partida a jogar de cada vez.",
 };
@@ -51,7 +51,7 @@ export const PLAYBOOK: Record<GameMode, Playbook> = {
     ],
     flow: [
       { actor: "organizador", title: "Inscrever equipas", detail: "Mínimo 2 equipas. Cada uma com exatamente N pessoas. Nome da equipa é opcional - sem nome, mostra os nomes das pessoas." },
-      { actor: "sistema", title: "Arrancar → Ronda 1", detail: "Ordena as equipas por vitórias, depois diferença de marcador, depois marcados. Emparelha as mais fortes entre si. No arranque estão todas a zero, por isso segue a ordem de inscrição." },
+      { actor: "sistema", title: "Arrancar -> Ronda 1", detail: "Ordena as equipas por vitórias, depois diferença de marcador, depois marcados. Emparelha as mais fortes entre si. No arranque estão todas a zero, por isso segue a ordem de inscrição." },
       { actor: "sistema", title: "Evitar repetições", detail: "Procura uma combinação em que ninguém volte a defrontar quem já defrontou. Se já não houver combinação inédita possível, aceita a repetição em vez de bloquear o torneio." },
       TABLE_FLOW,
       { actor: "organizador", title: "Próxima ronda", detail: "Só fica disponível quando todos os jogos da ronda atual estão terminados. Atalho: Ctrl+Enter. As mesas voltam a zero - cada ronda atribui mesas de novo." },
@@ -81,7 +81,7 @@ export const PLAYBOOK: Record<GameMode, Playbook> = {
     ],
     flow: [
       { actor: "organizador", title: "Inscrever pessoas", detail: "Uma a uma ou colando uma lista. Não há equipas nesta fase - só nomes." },
-      { actor: "sistema", title: "Arrancar → sorteio", detail: "Baralha as pessoas com a seed do torneio e corta em blocos do tamanho definido. A mesma seed dá sempre o mesmo sorteio - reiniciar sem «novo sorteio» repete as equipas." },
+      { actor: "sistema", title: "Arrancar -> sorteio", detail: "Baralha as pessoas com a seed do torneio e corta em blocos do tamanho definido. A mesma seed dá sempre o mesmo sorteio - reiniciar sem «novo sorteio» repete as equipas." },
       { actor: "sistema", title: "Ronda 1 por nível", detail: "A partir daqui as equipas são fixas e o emparelhamento é o mesmo das Equipas Fixas." },
       TABLE_FLOW,
       { actor: "organizador", title: "Próxima ronda", detail: "Manual, quando todos os jogos da ronda estiverem terminados." },
@@ -111,8 +111,8 @@ export const PLAYBOOK: Record<GameMode, Playbook> = {
     ],
     flow: [
       { actor: "organizador", title: "Inscrever pessoas", detail: "Só nomes. As equipas nunca são fixas neste formato." },
-      { actor: "sistema", title: "Arrancar → equipas da ronda 1", detail: "Forma os primeiros grupos e regista as parcerias usadas." },
-      { actor: "sistema", title: "Ronda seguinte → equipas novas", detail: "Baralha, e para cada pessoa procura um parceiro que ainda não tenha tido. Só aceita repetir quando já não há alternativa. Depois ordena os grupos pela soma das vitórias dos membros e emparelha os mais fortes entre si." },
+      { actor: "sistema", title: "Arrancar -> equipas da ronda 1", detail: "Forma os primeiros grupos e regista as parcerias usadas." },
+      { actor: "sistema", title: "Ronda seguinte -> equipas novas", detail: "Baralha, e para cada pessoa procura um parceiro que ainda não tenha tido. Só aceita repetir quando já não há alternativa. Depois ordena os grupos pela soma das vitórias dos membros e emparelha os mais fortes entre si." },
       { actor: "sistema", title: "Isenção", detail: "Se sobrar um grupo, fica isento: a equipa e cada pessoa desse grupo ganham 1 vitória." },
       TABLE_FLOW,
       { actor: "sistema", title: "Pontos vão para as pessoas", detail: "Cada resultado soma vitórias/empates/derrotas e marcadores a cada membro da equipa. As equipas da ronda são descartadas na ronda seguinte." },
@@ -141,10 +141,10 @@ export const PLAYBOOK: Record<GameMode, Playbook> = {
     ],
     flow: [
       { actor: "organizador", title: "Inscrever equipas", detail: "Mínimo 2. Qualquer número serve - o quadro arredonda para a potência de 2 seguinte e distribui as isenções." },
-      { actor: "sistema", title: "Arrancar → quadro completo", detail: "Cria todos os jogos de todas as rondas de uma vez. Os jogos ainda sem participantes ficam como «A definir» e não aceitam mesa." },
+      { actor: "sistema", title: "Arrancar -> quadro completo", detail: "Cria todos os jogos de todas as rondas de uma vez. Os jogos ainda sem participantes ficam como «A definir» e não aceitam mesa." },
       { actor: "sistema", title: "Isenções (byes)", detail: "Com 5 equipas o quadro é de 8: 3 equipas passam à ronda seguinte sem jogar. As isenções são resolvidas e propagadas logo no arranque." },
       TABLE_FLOW,
-      { actor: "sistema", title: "Propagação", detail: "Ao lançar o resultado, o vencedor entra automaticamente no jogo seguinte. Jogo de posição par → lado A; posição ímpar → lado B." },
+      { actor: "sistema", title: "Propagação", detail: "Ao lançar o resultado, o vencedor entra automaticamente no jogo seguinte. Jogo de posição par -> lado A; posição ímpar -> lado B." },
       { actor: "sistema", title: "Fecho", detail: "Quando não resta nenhum jogo por terminar, o torneio passa a «Concluído» e o vencedor da final é o campeão." },
     ],
     rules: [
@@ -165,13 +165,13 @@ export const PLAYBOOK: Record<GameMode, Playbook> = {
       { icon: "📝", label: "Inscreves", value: "Equipas (ou avulsos)", tone: "azure",
         detail: "Equipas nomeadas, ou pessoas soltas em número múltiplo do tamanho de equipa." },
       { icon: "📅", label: "Rondas", value: "Jornadas fixas, todas já criadas", tone: "azure",
-        detail: "N equipas → N−1 jornadas (ou N se for ímpar, com isenções). Não há «Próxima ronda»." },
+        detail: "N equipas -> N-1 jornadas (ou N se for ímpar, com isenções). Não há «Próxima ronda»." },
       { icon: "🏁", label: "Fecha quando", value: "A última jornada termina", tone: "brass",
         detail: "Ganha quem tiver mais pontos na tabela que configuraste. Não há alvo de vitórias." },
     ],
     flow: [
       { actor: "organizador", title: "Inscrever equipas", detail: "Mínimo 2. O número de jornadas fica determinado aqui e não muda." },
-      { actor: "sistema", title: "Arrancar → calendário completo", detail: "Algoritmo do círculo: fixa uma equipa e roda as outras a cada jornada. Garante que todos se defrontam exatamente uma vez, sem repetições nem falhas." },
+      { actor: "sistema", title: "Arrancar -> calendário completo", detail: "Algoritmo do círculo: fixa uma equipa e roda as outras a cada jornada. Garante que todos se defrontam exatamente uma vez, sem repetições nem falhas." },
       { actor: "sistema", title: "Isenções", detail: "Com número ímpar de equipas, cada jornada tem uma equipa isenta que ganha 1 vitória. Ao longo do calendário, todas ficam isentas uma vez." },
       TABLE_FLOW,
       { actor: "organizador", title: "Jogar as jornadas por qualquer ordem", detail: "Podes atribuir mesas e jogar a jornada 3 antes da 1 - o calendário já existe todo. A classificação recalcula-se a cada resultado." },
@@ -269,7 +269,7 @@ export function workedExample(
     const size = nextPow2(shape.teams);
     const r1Real = size / 2 - shape.byes;
     lines.push(`Quadro de ${size}: ${shape.byes} isenção(ões) na ronda 1, ${r1Real} jogo(s) real(is).`);
-    lines.push(`${shape.rounds} rondas até à final · ${shape.games} jogos no total (equipas − 1).`);
+    lines.push(`${shape.rounds} rondas até à final · ${shape.games} jogos no total (equipas - 1).`);
     lines.push("Cada resultado preenche sozinho o jogo seguinte. Não há botão de próxima ronda.");
     lines.push("Ganha quem vencer a final - o alvo de vitórias é ignorado neste formato.");
   } else if (isLeague(mode)) {
@@ -366,6 +366,9 @@ export function nextAction(a: {
       : "A organização vai gerar a próxima ronda. As mesas voltam a zero quando isso acontecer." };
 }
 
-export function progressOf(s: ScoringConfig, t: { wins: number; draws: number; losses: number }) {
+export function progressOf(
+  s: ScoringConfig,
+  t: { wins: number; draws: number; losses: number; penalty_points?: number }
+) {
   return s.victory === "points" ? pointsOf(s, t) : t.wins;
 }
