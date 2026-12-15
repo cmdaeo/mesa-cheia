@@ -1,4 +1,3 @@
-// src/lib/domain.ts
 import {
   TEAM_SIZE_MAX,
   type GameMode,
@@ -11,10 +10,6 @@ import {
   type Tiebreaker,
 } from "./types";
 import { pointsOf, sortPlayersBy, sortTeamsBy } from "./scoring";
-
-// ===========================================================================
-//  MODE METADATA
-// ===========================================================================
 
 export interface ModeMeta {
   id: GameMode;
@@ -128,10 +123,6 @@ export const isLeague = (m: string) => m === "league";
 export const usesManualRounds = (m: string) => !isClosed(m);
 export const sizeBounds = (m: string) => ({ min: modeMeta(m).minSize, max: modeMeta(m).maxSize });
 
-// ===========================================================================
-//  FASE 3: PAIRING & DRAW ORDER HELPERS
-// ===========================================================================
-
 export const PAIRINGS: Array<{ id: Pairing; label: string; hint: string; icon: string }> = [
   { id: "level", label: "Por Nível (Suíço)", hint: "Quem ganha joga com quem ganha.", icon: "📊" },
   { id: "random", label: "Aleatório", hint: "Sorteio puro a cada ronda.", icon: "🎲" },
@@ -154,10 +145,6 @@ export function drawOrderMeta(d: DrawOrder) {
   return DRAW_ORDERS.find((x) => x.id === d) ?? DRAW_ORDERS[0];
 }
 
-// ===========================================================================
-//  FASE 5: TIEBREAKER HELPERS
-// ===========================================================================
-
 export const TIEBREAKERS: Array<{ id: Tiebreaker; label: string; hint: string }> = [
   { id: "point_diff", label: "Diferença de Pontos", hint: "PF - PA (clássico)." },
   { id: "points_for", label: "Pontos Marcados", hint: "Total de pontos a favor." },
@@ -170,10 +157,6 @@ export const TIEBREAKERS: Array<{ id: Tiebreaker; label: string; hint: string }>
 export function tiebreakerMeta(t: Tiebreaker) {
   return TIEBREAKERS.find((x) => x.id === t) ?? TIEBREAKERS[0];
 }
-
-// ===========================================================================
-//  FASE 4: TABLE TAGS HELPERS
-// ===========================================================================
 
 export const TABLE_TAG_PRESETS = [
   { id: "finals_only", label: "Apenas Finais", color: "var(--wine)" },
@@ -190,10 +173,6 @@ export function tableTagLabel(tag: string): string {
 export function tableTagColor(tag: string): string {
   return TABLE_TAG_PRESETS.find((t) => t.id === tag)?.color ?? "var(--text-secondary)";
 }
-
-// ===========================================================================
-//  TEAMS & MATCHES
-// ===========================================================================
 
 export const teamLabel = (t?: TeamView | null, id?: number | null): string => {
   if (!t) return id && id > 0 ? `Equipa #${id}` : "A definir";
@@ -227,7 +206,10 @@ export const standingsValue = (
   t: { wins: number; draws: number; losses: number; penalty_points?: number },
   mode: string,
   s: ScoringConfig
-) => (mode === "league" || s.victory === "points" ? pointsOf(s, t) : t.wins);
+) =>
+  mode === "league" || s.victory === "points"
+    ? pointsOf(s, t)
+    : t.wins + (t.penalty_points ?? 0);
 
 export const isReady = (m: Match) => m.team_a_id > 0 && !!m.team_b_id && m.team_b_id > 0;
 export const isBye = (m: Match) => m.result_type === "bye" || m.result_type === "knockout_bye";
@@ -362,10 +344,6 @@ export function formatWarnings(mode: string, participants: number, teamSize: num
   return out;
 }
 
-// ===========================================================================
-//  FORMATTING
-// ===========================================================================
-
 export const formatElapsed = (seconds: number) => {
   const s = Math.max(0, Math.floor(seconds));
   const h = Math.floor(s / 3600);
@@ -411,5 +389,5 @@ export function progressOf(
   s: ScoringConfig,
   t: { wins: number; draws: number; losses: number; penalty_points?: number }
 ) {
-  return s.victory === "points" ? pointsOf(s, t) : t.wins;
+  return s.victory === "points" ? pointsOf(s, t) : t.wins + (t.penalty_points ?? 0);
 }

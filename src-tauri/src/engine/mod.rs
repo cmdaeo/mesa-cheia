@@ -1,4 +1,4 @@
-use crate::behavior::DrawOrder;
+use crate::behavior::{Behavior, DrawOrder};
 use crate::db::DbError;
 use crate::scoring::Scoring;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -367,8 +367,8 @@ pub fn pair_by_level_opts(
 ) -> (Vec<(i64, i64)>, Option<i64>) {
     let mut sorted = teams.to_vec();
     sorted.sort_by(|a, b| {
-        (b.wins as i64 - b.penalty_points as i64)
-            .cmp(&(a.wins as i64 - a.penalty_points as i64))
+        (b.wins as i64 + b.penalty_points as i64)
+            .cmp(&(a.wins as i64 + a.penalty_points as i64))
             .then_with(|| b.id.cmp(&a.id))
     });
     let mut avail: Vec<i64> = sorted.iter().map(|t| t.id).collect();
@@ -410,8 +410,8 @@ pub fn pair_random(teams: &[Team], seed: u64) -> (Vec<(i64, i64)>, Option<i64>) 
 pub fn generate_mexicano_round(players: &[Player]) -> (Vec<((i64, i64), (i64, i64))>, Vec<i64>) {
     let mut sorted = players.to_vec();
     sorted.sort_by(|a, b| {
-        (b.wins as i64 - b.penalty_points as i64)
-            .cmp(&(a.wins as i64 - a.penalty_points as i64))
+        (b.wins as i64 + b.penalty_points as i64)
+            .cmp(&(a.wins as i64 + a.penalty_points as i64))
             .then_with(|| b.points_for.cmp(&a.points_for))
     });
     let mut ids: Vec<i64> = sorted.iter().map(|p| p.id).collect();
@@ -602,7 +602,7 @@ pub fn build_team_tiebreak_ctx(conn: &Connection, tournament_id: i64) -> Result<
     {
         let mut s = conn.prepare("SELECT id, wins, penalty_points FROM teams WHERE tournament_id = ?1")?;
         let rows = s.query_map(params![tournament_id], |r| {
-            Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)? - r.get::<_, i64>(2)?))
+            Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)? + r.get::<_, i64>(2)?))
         })?;
         for r in rows {
             let (id, net) = r?;
@@ -652,13 +652,13 @@ pub fn sort_by_tiebreakers_with_ctx<T, F>(
         for tb in tiebreakers {
             let cmp = match tb {
                 Tiebreaker::PointDiff => {
-                    let a_diff = (apf as i64 - apa as i64) - apen as i64;
-                    let b_diff = (bpf as i64 - bpa as i64) - bpen as i64;
+                    let a_diff = (apf as i64 - apa as i64) + apen as i64;
+                    let b_diff = (bpf as i64 - bpa as i64) + bpen as i64;
                     b_diff.cmp(&a_diff)
                 }
                 Tiebreaker::PointsFor => bpf.cmp(&apf),
                 Tiebreaker::PointsAgainst => apa.cmp(&bpa),
-                Tiebreaker::Wins => (bw as i64 - bpen as i64).cmp(&(aw as i64 - apen as i64)),
+                Tiebreaker::Wins => (bw as i64 + bpen as i64).cmp(&(aw as i64 + apen as i64)),
                 Tiebreaker::HeadToHead => {
                     let h = ctx.h2h.get(&(bid, aid)).copied().unwrap_or(0);
                     h.cmp(&0)
@@ -694,14 +694,17 @@ pub fn promote_to_knockout(
     top_per_group: u32,
     tiebreakers: &[Tiebreaker],
 ) -> Result<Vec<i64>, DbError> {
-    let exists: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM tournaments WHERE id = ?1)",
-        params![tournament_id],
-        |r| r.get(0),
-    )?;
-    if !exists {
-        return Err(DbError::NotFound);
-    }
+    let t_row: Option<(String, String)> = conn
+        .query_row(
+            "SELECT mode, config_json FROM tournaments WHERE id = ?1",
+            params![tournament_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let (mode, config_str) = t_row.ok_or(DbError::NotFound)?;
+    let cfg: serde_json::Value = serde_json::from_str(&config_str).unwrap_or_else(|_| serde_json::json!({}));
+    let behavior = Behavior::from_json(&cfg, &mode);
+
     let already_knockout: bool = conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM matches WHERE tournament_id = ?1 AND stage = 'knockout')",
         params![tournament_id],
@@ -754,6 +757,17 @@ pub fn promote_to_knockout(
             (None, Some(_)) => b,
             _ => None,
         };
+        let is_bye = w.is_some();
+        let sa = if is_bye {
+            Some(if behavior.bye_grants_win && w == a { 1u32 } else { 0u32 })
+        } else {
+            None
+        };
+        let sb = if is_bye {
+            Some(if behavior.bye_grants_win && w == b { 1u32 } else { 0u32 })
+        } else {
+            None
+        };
         tx.execute(
             "INSERT INTO matches (tournament_id, round, bracket_position, table_no, team_a_id, team_b_id, status, score_a, score_b, result_type, finished_at, stage)
              VALUES (?1, 1, ?2, 0, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'knockout')",
@@ -762,13 +776,22 @@ pub fn promote_to_knockout(
                 i as u32,
                 a.unwrap_or(0),
                 b,
-                if w.is_some() { "finished" } else { "draft" },
-                if w.is_some() && w == a { Some(1) } else { None },
-                if w.is_some() && w == b { Some(1) } else { None },
-                if w.is_some() { Some("bye") } else { None },
-                if w.is_some() { Some(ts) } else { None }
+                if is_bye { "finished" } else { "pending" },
+                sa,
+                sb,
+                if is_bye { Some("bye") } else { None },
+                if is_bye { Some(ts) } else { None }
             ],
         )?;
+        if is_bye && behavior.bye_grants_win {
+            if let Some(wid) = w {
+                tx.execute("UPDATE teams SET wins = wins + 1 WHERE id = ?1", params![wid])?;
+                tx.execute(
+                    "UPDATE players SET wins = wins + 1 WHERE id IN (SELECT player_id FROM team_members WHERE team_id = ?1)",
+                    params![wid],
+                )?;
+            }
+        }
     }
 
     let max_r = bracket_rounds(promoted_ids.len());
@@ -1210,10 +1233,8 @@ mod tests {
             Team { id: 4, tournament_id: 1, name: None, player_a_id: 4, player_b_id: None, round_formed: Some(1), wins: 0, losses: 2, draws: 0, points_for: 2, points_against: 10, penalty_points: 0 },
         ];
         let history = HashMap::from([((1, 2), 1u32)]);
-        // Avoid forever (None): 1 avoids 2
         let (pairs_avoid, _) = pair_by_level_opts(&teams, &history, 2, None);
         assert_eq!(pairs_avoid[0], (1, 3));
-        // Immediate repeat allowed (Some(0)): 1 pairs with 2 again
         let (pairs_repeat, _) = pair_by_level_opts(&teams, &history, 2, Some(0));
         assert_eq!(pairs_repeat[0], (1, 2));
     }
@@ -1234,7 +1255,6 @@ mod tests {
                 params![id, format!("T{}", id)],
             ).unwrap();
         }
-        // Team 2 beat Team 1 head-to-head
         conn.execute(
             "INSERT INTO matches (tournament_id, round, team_a_id, team_b_id, score_a, score_b, status)
              VALUES (1, 1, 2, 1, 3, 1, 'finished')",
@@ -1245,7 +1265,6 @@ mod tests {
         assert_eq!(promoted[0], 2);
         assert_eq!(promoted[1], 1);
 
-        // Semi-final (round 2) should already have seed #1 (team 2) propagated from round 1 bye
         let r2_team_a: i64 = conn.query_row(
             "SELECT team_a_id FROM matches WHERE tournament_id = 1 AND stage = 'knockout' AND round = 2",
             [],
@@ -1265,5 +1284,17 @@ mod tests {
         let policy = SchedulingPolicy::default();
         let rep = evaluate_readiness(&conn, 1, 1, &policy, 1000).unwrap();
         assert!(rep.ready);
+    }
+
+    #[test]
+    fn signed_penalty_sorting_places_penalized_team_lower() {
+        let mut items = vec![
+            (1i64, 3u32, 0u32, 0u32, 20u32, 10u32, -2i32),
+            (2i64, 3u32, 0u32, 0u32, 20u32, 10u32, 0i32),
+        ];
+        let ctx = TiebreakContext::default();
+        sort_by_tiebreakers_with_ctx(&mut items, &[Tiebreaker::Wins], &ctx, |x| *x);
+        assert_eq!(items[0].0, 2);
+        assert_eq!(items[1].0, 1);
     }
 }

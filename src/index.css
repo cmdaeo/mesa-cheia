@@ -147,7 +147,6 @@
   .field::placeholder { color: var(--text-muted); }
   textarea.field { height: auto; padding: 0.6rem 0.75rem; line-height: 1.55; }
 
-  /* Selectas: seta própria, encostada ao texto (w-auto volta a funcionar) */
   select.field {
     appearance: none; -webkit-appearance: none;
     padding-right: 2.1rem; cursor: pointer;
@@ -193,7 +192,6 @@
   .team-slot.is-winner::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--felt); }
   .team-slot.is-loser { opacity: 0.55; }
 
-  /* Playbook: rail numerado do passo a passo */
   .pb-rail { position: relative; margin: 0; padding: 0 0 0 2px; list-style: none; }
   .pb-rail::before {
     content: ""; position: absolute; left: 11px; top: 10px; bottom: 18px; width: 2px;
@@ -207,7 +205,6 @@
     font-family: var(--font-mono); font-size: 10px; font-weight: 800; color: #fff;
   }
 
-  /* Comparador de formatos */
   .cmp-table { border-collapse: separate; border-spacing: 0; width: 100%; min-width: 860px; font-size: 11px; }
   .cmp-table th, .cmp-table td {
     padding: 9px 11px; text-align: left; vertical-align: top;
@@ -235,7 +232,7 @@
 
 /* ── Keyframes e acessibilidade (unlayered, sem conflitos) ───────────────── */
 @keyframes toast-in { from { transform: translateY(8px) scale(0.98); opacity: 0; } to { transform: none; opacity: 1; } }
-@keyframes rise-in { from { transform: translateY(10px); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes rise-in { from { transform: translateY(10px) scale(0.99); opacity: 0; } to { transform: none; opacity: 1; } }
 @keyframes pulse-live { 0%, 100% { box-shadow: 0 0 0 0 color-mix(in oklab, var(--felt) 55%, transparent); } 70% { box-shadow: 0 0 0 7px transparent; } }
 @keyframes sheen { from { background-position: -180% 0; } to { background-position: 280% 0; } }
 @keyframes drift { 0% { transform: translate3d(0,0,0) scale(1); } 50% { transform: translate3d(2%,-2%,0) scale(1.06); } 100% { transform: translate3d(0,0,0) scale(1); } }

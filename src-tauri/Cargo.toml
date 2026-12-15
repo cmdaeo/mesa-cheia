@@ -1,8 +1,8 @@
 [package]
 name = "mesa-cheia"
-version = "0.1.0"
-description = "Gestor de torneios presenciais"
-authors = ["you"]
+version = "1.0.0"
+description = "Gestor de torneios"
+authors = ["cmdaeo"]
 edition = "2024"
 
 [lib]

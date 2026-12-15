@@ -1,8 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { Maximize2, Minimize2, X, Clock, Trophy, RotateCcw, Sun, Moon, Sparkles, Eye, Table2 } from "lucide-react";
 import { api, isDesktop } from "../lib/api";
-import { getTournamentConfig, type Match, type Player, type TeamView, type Tournament as T } from "../lib/types";
+import {
+  getTournamentConfig,
+  parseMatchSets,
+  type Match,
+  type Player,
+  type TeamView,
+  type Tournament as T,
+} from "../lib/types";
 import {
   eliminatedTeams, formatClock, formatElapsed, groupByRound, isBracket, isBye, isLeague,
   knockoutChampion, modeMeta, roundName, roundsOf, sortPlayers, sortTeams, standingsValue, teamLabel,
@@ -27,6 +34,7 @@ const loadDock = (): Dock => {
 
 export default function BigScreen() {
   const { id } = useParams();
+  const navigate = useNavigate();
   const tid = Number(id);
   const [t, setT] = useState<T | null>(null);
   const [matches, setMatches] = useState<Match[]>([]);
@@ -54,7 +62,7 @@ export default function BigScreen() {
         api.listMatches(tid),
         api.listTeams(tid),
         api.listPlayers(tid),
-        api.getTvDashboard(tid).catch(() => null),
+        api.tvDashboard(tid).catch(() => null),
       ]);
       setT(tt);
       setMatches(ms);
@@ -124,7 +132,7 @@ export default function BigScreen() {
   );
   const cur = byRound[current] ?? [];
   const byId = useMemo(() => new Map(teams.map((x) => [x.id, x])), [teams]);
-  const rankedTeams = useMemo(() => sortTeams(teams, mode, s), [teams, mode, s]);
+  const rankedTeams = useMemo(() => sortTeams(teams, mode, s, t?.tiebreakers, matches), [teams, mode, s, t?.tiebreakers, matches]);
   const rankedPlayers = useMemo(() => sortPlayers(players, s), [players, s]);
   const playing = cur.filter((m) => m.status === "playing");
   const pending = cur.filter((m) => m.status === "pending");
@@ -179,7 +187,7 @@ export default function BigScreen() {
         return;
       } catch { /* ignora */ }
     }
-    window.close();
+    navigate(`/tournament/${tid}`);
   }
 
   const Controls = (
@@ -294,35 +302,38 @@ export default function BigScreen() {
 
               {shown.length > 0 ? (
                 <div className="grid gap-[0.9em] content-start" style={{ gridTemplateColumns: `repeat(${dock.columns}, minmax(0, 1fr))` }}>
-                  {shown.map((m) => (
-                    <div
-                      key={m.id}
-                      className="surface-card rounded-xl overflow-hidden flex flex-col"
-                      style={dock.spotlight ? { boxShadow: "var(--glow)", borderColor: "color-mix(in oklab, var(--felt) 45%, var(--border-subtle))" } : undefined}
-                    >
-                      <div className="px-[0.9em] py-[0.55em] bg-[var(--text-primary)] text-[var(--bg-surface)] flex items-center justify-between font-mono">
-                        <span className="text-[1.05em] font-black tracking-wide flex items-center gap-1.5 uppercase">
-                          <Table2 size={14} />{tableLabel(m)}
-                        </span>
-                        <span className="flex items-center gap-1.5 text-[0.8em] font-bold opacity-90 tabular-nums">
-                          <Clock size={13} />{formatElapsed(m.started_at ? now / 1000 - m.started_at : 0)}
-                        </span>
-                      </div>
-                      <div className="p-[1em] divide-y divide-[var(--border-subtle)]">
-                        <div className="pb-[0.5em] text-[1.3em] font-bold truncate">
-                          {teamLabel(byId.get(m.team_a_id), m.team_a_id)}
+                  {shown.map((m) => {
+                    const parsedSets = parseMatchSets(m);
+                    return (
+                      <div
+                        key={m.id}
+                        className="surface-card rounded-xl overflow-hidden flex flex-col"
+                        style={dock.spotlight ? { boxShadow: "var(--glow)", borderColor: "color-mix(in oklab, var(--felt) 45%, var(--border-subtle))" } : undefined}
+                      >
+                        <div className="px-[0.9em] py-[0.55em] bg-[var(--text-primary)] text-[var(--bg-surface)] flex items-center justify-between font-mono">
+                          <span className="text-[1.05em] font-black tracking-wide flex items-center gap-1.5 uppercase">
+                            <Table2 size={14} />{tableLabel(m)}
+                          </span>
+                          <span className="flex items-center gap-1.5 text-[0.8em] font-bold opacity-90 tabular-nums">
+                            <Clock size={13} />{formatElapsed(m.started_at ? now / 1000 - m.started_at : 0)}
+                          </span>
                         </div>
-                        <div className="pt-[0.5em] text-[1.3em] font-bold truncate">
-                          {teamLabel(byId.get(m.team_b_id ?? 0), m.team_b_id)}
-                        </div>
-                        {m.sets && m.sets.length > 0 && (
-                          <div className="pt-[0.45em] text-[0.75em] font-mono text-[var(--text-muted)] tabular-nums">
-                            Sets: {m.sets.map((st) => `${st[0]}-${st[1]}`).join(" · ")}
+                        <div className="p-[1em] divide-y divide-[var(--border-subtle)]">
+                          <div className="pb-[0.5em] text-[1.3em] font-bold truncate">
+                            {teamLabel(byId.get(m.team_a_id), m.team_a_id)}
                           </div>
-                        )}
+                          <div className="pt-[0.5em] text-[1.3em] font-bold truncate">
+                            {teamLabel(byId.get(m.team_b_id ?? 0), m.team_b_id)}
+                          </div>
+                          {parsedSets.length > 0 && (
+                            <div className="pt-[0.45em] text-[0.75em] font-mono text-[var(--text-muted)] tabular-nums">
+                              Sets: {parsedSets.map(([a, b]) => `${a}-${b}`).join(" · ")}
+                            </div>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               ) : (
                 <div className="flex-1 surface-card rounded-xl grid place-items-center p-[3em] text-center">
@@ -378,8 +389,8 @@ export default function BigScreen() {
                         </div>
                       ))
                     : rankedTeams.map((x, i) => {
-                        const champ = champId === x.id || (finished && i === 0 && !!champName);
-                        const gone = out.has(x.id);
+                        const champ = bracket ? champId === x.id : champId === x.id || (finished && i === 0 && !!champName);
+                        const gone = out.has(x.id) || x.withdrawn;
                         return (
                           <div
                             key={x.id}

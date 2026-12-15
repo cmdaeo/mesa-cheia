@@ -59,10 +59,10 @@ export const PLAYBOOK: Record<GameMode, Playbook> = {
     ],
     rules: [
       { label: "Equipas novas a meio", value: "Sim - entram na ronda seguinte", tone: "felt" },
-      { label: "Número ímpar de equipas", value: "Uma fica isenta e ganha 1 vitória", tone: "brass" },
+      { label: "Número ímpar de equipas", value: "Uma fica isenta (vitória configurável)", tone: "brass" },
       { label: "Confrontos repetidos", value: "Evitados sempre que possível", tone: "azure" },
       { label: "Classificação", value: "Por equipa", tone: "violet" },
-      { label: "Reverter resultado", value: "Só da última ronda", tone: "clay" },
+      { label: "Reverter resultado", value: "Só da última ronda (ou configurável)", tone: "clay" },
     ],
     bestFor: ["Sueca de duplas fixas", "Grupos que já vêm organizados", "Noites longas sem número fixo de rondas"],
     avoidWhen: ["As pessoas não têm equipa e queres que o sistema as junte", "Queres um campeão por eliminatória direta"],
@@ -91,7 +91,7 @@ export const PLAYBOOK: Record<GameMode, Playbook> = {
       { label: "Total de pessoas", value: "Múltiplo exato do tamanho de equipa", tone: "brass" },
       { label: "Pessoas novas a meio", value: "Ficam na lista, mas não entram nas equipas já sorteadas", tone: "clay" },
       { label: "Re-sortear", value: "Reiniciar jogos + «novo sorteio»", tone: "violet" },
-      { label: "Número ímpar de equipas", value: "Uma fica isenta e ganha 1 vitória", tone: "brass" },
+      { label: "Número ímpar de equipas", value: "Uma fica isenta (vitória configurável)", tone: "brass" },
       { label: "Classificação", value: "Por equipa", tone: "violet" },
     ],
     bestFor: ["Sueca com gente que chega à sorte", "Misturar níveis de propósito", "Evitar panelinhas"],
@@ -113,7 +113,7 @@ export const PLAYBOOK: Record<GameMode, Playbook> = {
       { actor: "organizador", title: "Inscrever pessoas", detail: "Só nomes. As equipas nunca são fixas neste formato." },
       { actor: "sistema", title: "Arrancar -> equipas da ronda 1", detail: "Forma os primeiros grupos e regista as parcerias usadas." },
       { actor: "sistema", title: "Ronda seguinte -> equipas novas", detail: "Baralha, e para cada pessoa procura um parceiro que ainda não tenha tido. Só aceita repetir quando já não há alternativa. Depois ordena os grupos pela soma das vitórias dos membros e emparelha os mais fortes entre si." },
-      { actor: "sistema", title: "Isenção", detail: "Se sobrar um grupo, fica isento: a equipa e cada pessoa desse grupo ganham 1 vitória." },
+      { actor: "sistema", title: "Isenção", detail: "Se sobrar um grupo, fica isento e passa (com ou sem vitória conforme configuração)." },
       TABLE_FLOW,
       { actor: "sistema", title: "Pontos vão para as pessoas", detail: "Cada resultado soma vitórias/empates/derrotas e marcadores a cada membro da equipa. As equipas da ronda são descartadas na ronda seguinte." },
     ],
@@ -151,7 +151,7 @@ export const PLAYBOOK: Record<GameMode, Playbook> = {
       { label: "Empates", value: "Nunca - alguém tem de passar", tone: "clay" },
       { label: "Equipas novas a meio", value: "Não. Quadro fechado depois de arrancar", tone: "clay" },
       { label: "Próxima ronda manual", value: "Não existe - avança sozinho", tone: "wine" },
-      { label: "Reverter resultado", value: "Bloqueado se o jogo seguinte já começou", tone: "brass" },
+      { label: "Reverter resultado", value: "Desfaz resultados seguintes automaticamente", tone: "brass" },
       { label: "Alvo de vitórias", value: "Ignorado - manda o quadro", tone: "wine" },
     ],
     bestFor: ["Futebol de eliminatória", "Duelos 1v1", "Eventos com hora de fim marcada"],
@@ -172,7 +172,7 @@ export const PLAYBOOK: Record<GameMode, Playbook> = {
     flow: [
       { actor: "organizador", title: "Inscrever equipas", detail: "Mínimo 2. O número de jornadas fica determinado aqui e não muda." },
       { actor: "sistema", title: "Arrancar -> calendário completo", detail: "Algoritmo do círculo: fixa uma equipa e roda as outras a cada jornada. Garante que todos se defrontam exatamente uma vez, sem repetições nem falhas." },
-      { actor: "sistema", title: "Isenções", detail: "Com número ímpar de equipas, cada jornada tem uma equipa isenta que ganha 1 vitória. Ao longo do calendário, todas ficam isentas uma vez." },
+      { actor: "sistema", title: "Isenções", detail: "Com número ímpar de equipas, cada jornada tem uma equipa isenta. Ao longo do calendário, todas ficam isentas uma vez." },
       TABLE_FLOW,
       { actor: "organizador", title: "Jogar as jornadas por qualquer ordem", detail: "Podes atribuir mesas e jogar a jornada 3 antes da 1 - o calendário já existe todo. A classificação recalcula-se a cada resultado." },
       { actor: "sistema", title: "Fecho e desempate", detail: "Fecha quando todos os jogos terminam. Ordena por pontos, depois diferença de marcador, depois marcados." },
@@ -222,9 +222,9 @@ export const COMPARE_AXES: Array<{ label: string; get: (m: GameMode) => string }
       : m === "random_once" ? "Pessoas ficam de fora do sorteio"
       : "Não, quadro fechado" },
   { label: "Reverter um resultado", get: (m) =>
-      isBracket(m) ? "Só se o jogo seguinte não começou"
+      isBracket(m) ? "Desfaz propagação seguinte"
       : isLeague(m) ? "Qualquer jornada"
-      : "Só a última ronda" },
+      : "Última ronda (ou qualquer se ativo)" },
 ];
 
 export interface WorkedExample {
@@ -279,7 +279,7 @@ export function workedExample(
     lines.push("Fecha quando a última jornada terminar. Ordena por pontos, diferença e marcados.");
   } else {
     lines.push(`${shape.perRound} jogo(s) por ronda.`);
-    if (shape.byes > 0) lines.push("Número ímpar de equipas: uma fica isenta em cada ronda e ganha 1 vitória.");
+    if (shape.byes > 0) lines.push("Número ímpar de equipas: uma fica isenta em cada ronda.");
     const v = victoryMeta(s.victory);
     if (s.victory === "rounds") {
       lines.push(`Fecha ao fim de ${s.target_wins} rondas · cerca de ${shape.games} jogos.`);
@@ -370,5 +370,5 @@ export function progressOf(
   s: ScoringConfig,
   t: { wins: number; draws: number; losses: number; penalty_points?: number }
 ) {
-  return s.victory === "points" ? pointsOf(s, t) : t.wins;
+  return s.victory === "points" ? pointsOf(s, t) : t.wins + (t.penalty_points ?? 0);
 }

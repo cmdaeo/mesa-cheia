@@ -7,6 +7,7 @@ interface Props {
   onChange: (next: BehaviorPatch) => void;
   mode: GameMode;
   disabled?: boolean;
+  bare?: boolean;
 }
 
 const PAIRINGS = [
@@ -23,7 +24,7 @@ const DRAW_ORDERS = [
   { id: "seeded" as const, label: "Seeding Manual", hint: "Ordena pelo 'Pote' definido no jogador." },
 ];
 
-export default function AdvancedBehaviorPanel({ value, onChange, mode, disabled }: Props) {
+export default function AdvancedBehaviorPanel({ value, onChange, mode, disabled, bare = false }: Props) {
   const [cooldown, setCooldown] = useState(value.rematch_cooldown);
 
   useEffect(() => {
@@ -33,10 +34,12 @@ export default function AdvancedBehaviorPanel({ value, onChange, mode, disabled 
   const set = (patch: BehaviorPatch) => onChange(patch);
 
   return (
-    <div className="surface-card rounded-xl p-5 space-y-6">
-      <h2 className="text-sm font-bold uppercase tracking-wider text-[var(--text-secondary)] flex items-center gap-2">
-        <Shuffle size={16} /> Comportamento & Sorteio
-      </h2>
+    <div className={bare ? "space-y-6" : "surface-card rounded-xl p-5 space-y-6"}>
+      {!bare && (
+        <h2 className="text-sm font-bold uppercase tracking-wider text-[var(--text-secondary)] flex items-center gap-2">
+          <Shuffle size={16} /> Comportamento & Sorteio
+        </h2>
+      )}
 
       <div>
         <label className="text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)] block mb-2">
@@ -150,6 +153,21 @@ export default function AdvancedBehaviorPanel({ value, onChange, mode, disabled 
               aria-label="Inscrições tardias"
               disabled={disabled}
               onClick={() => set({ late_registration: !value.late_registration })}
+            />
+          </div>
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <div className="text-sm font-bold flex items-center gap-1.5"><Users size={14} /> Bye dá vitória</div>
+              <p className="text-[11px] text-[var(--text-muted)] mt-0.5">Equipa isenta numa ronda ímpar soma 1 vitória automática (1:0).</p>
+            </div>
+            <button
+              type="button"
+              className="switch"
+              data-on={value.bye_grants_win}
+              aria-pressed={value.bye_grants_win}
+              aria-label="Bye dá vitória"
+              disabled={disabled}
+              onClick={() => set({ bye_grants_win: !value.bye_grants_win })}
             />
           </div>
         </div>

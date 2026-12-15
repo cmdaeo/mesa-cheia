@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, Undo2, Play, Table2 } from "lucide-react";
+import { ChevronLeft, ChevronRight, Undo2, Play, Table2, KeyRound } from "lucide-react";
 import type { Match, TeamView } from "../lib/types";
 import { groupByRound, isBracket, isBye, isReady, outcome, roundName, roundsOf, statusHue, STATUS_LABEL, teamShort } from "../lib/domain";
 
@@ -10,14 +10,30 @@ interface Props {
   teams: TeamView[];
   mode: string;
   isAdmin: boolean;
+  suppressedNoTableIds?: Set<number>;
   onAssign: (id: number, table: number) => void;
   onUnassign: (id: number) => void;
+  onOpenTablePicker?: (m: Match) => void;
+  onPin?: (m: Match) => void;
   onStart: (id: number) => void;
   onRevert: (id: number) => void;
   onScore: (m: Match) => void;
 }
 
-export default function BracketView({ matches, teams, mode, isAdmin, onAssign, onUnassign, onStart, onRevert, onScore }: Props) {
+export default function BracketView({
+  matches,
+  teams,
+  mode,
+  isAdmin,
+  suppressedNoTableIds,
+  onAssign,
+  onUnassign,
+  onOpenTablePicker,
+  onPin,
+  onStart,
+  onRevert,
+  onScore,
+}: Props) {
   const scroller = useRef<HTMLDivElement>(null);
   const bracket = isBracket(mode);
   const byRound = useMemo(() => groupByRound(matches), [matches]);
@@ -175,8 +191,11 @@ export default function BracketView({ matches, teams, mode, isAdmin, onAssign, o
                       m={m}
                       byId={byId}
                       isAdmin={isAdmin}
+                      suppressedNoTableIds={suppressedNoTableIds}
                       onAssign={onAssign}
                       onUnassign={onUnassign}
+                      onOpenTablePicker={onOpenTablePicker}
+                      onPin={onPin}
                       onStart={onStart}
                       onRevert={onRevert}
                       onScore={onScore}
@@ -205,8 +224,11 @@ export default function BracketView({ matches, teams, mode, isAdmin, onAssign, o
                     m={m}
                     byId={byId}
                     isAdmin={isAdmin}
+                    suppressedNoTableIds={suppressedNoTableIds}
                     onAssign={onAssign}
                     onUnassign={onUnassign}
+                    onOpenTablePicker={onOpenTablePicker}
+                    onPin={onPin}
                     onStart={onStart}
                     onRevert={onRevert}
                     onScore={onScore}
@@ -225,8 +247,11 @@ function Card({
   m,
   byId,
   isAdmin,
+  suppressedNoTableIds,
   onAssign,
   onUnassign,
+  onOpenTablePicker,
+  onPin,
   onStart,
   onRevert,
   onScore,
@@ -234,8 +259,11 @@ function Card({
   m: Match;
   byId: Map<number, TeamView>;
   isAdmin: boolean;
+  suppressedNoTableIds?: Set<number>;
   onAssign: (id: number, t: number) => void;
   onUnassign: (id: number) => void;
+  onOpenTablePicker?: (m: Match) => void;
+  onPin?: (m: Match) => void;
   onStart: (id: number) => void;
   onRevert: (id: number) => void;
   onScore: (m: Match) => void;
@@ -246,6 +274,9 @@ function Card({
   const bye = isBye(m);
   const w = outcome(m);
   const hasTable = (m.table_id !== null && m.table_id > 0) || m.table_no > 0;
+  const suppressNoTable =
+    !hasTable &&
+    (Boolean(suppressedNoTableIds?.has(m.id)) || m.status === "playing" || m.status === "finished");
   const canAssign = isAdmin && ready && (m.status === "draft" || (m.status === "pending" && !hasTable));
   const canStart = isAdmin && m.status === "pending" && ready;
   const canScore = isAdmin && m.status === "playing" && ready;
@@ -256,21 +287,26 @@ function Card({
     m.result_type === "forfeit_a" ||
     m.result_type === "forfeit_b" ||
     m.result_type === "wo_a" ||
-    m.result_type === "wo_b";
+    m.result_type === "wo_b" ||
+    m.result_type === "withdrawal";
 
   return (
     <div className={`bracket-card ${m.status === "playing" ? "is-live" : ""} ${!ready ? "is-void" : ""}`}>
       <div className="flex justify-between items-center gap-2 px-2.5 py-1.5 border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[9px] font-mono uppercase tracking-widest">
-        <span className="font-bold flex items-center gap-1 truncate">
-          <Table2 size={10} className="shrink-0" />
-          <span className="truncate">
-            {m.table_name
-              ? m.table_name
-              : m.table_no > 0
-              ? `Mesa ${String(m.table_no).padStart(2, "0")}`
-              : "Sem mesa"}
+        {!suppressNoTable ? (
+          <span className="font-bold flex items-center gap-1 truncate">
+            <Table2 size={10} className="shrink-0" />
+            <span className="truncate">
+              {m.table_name
+                ? m.table_name
+                : m.table_no > 0
+                ? `Mesa ${String(m.table_no).padStart(2, "0")}`
+                : "Sem mesa"}
+            </span>
           </span>
-        </span>
+        ) : (
+          <span />
+        )}
         <div className="flex items-center gap-1.5 shrink-0">
           {m.result_type === "soft_draw" && (
             <span
@@ -327,61 +363,107 @@ function Card({
       />
 
       {canScore && (
-        <div className="p-2 border-t border-[var(--border-subtle)]">
-          <button type="button" onClick={() => onScore(m)} className="btn btn-solid w-full h-8">
+        <div className="p-2 border-t border-[var(--border-subtle)] flex gap-1.5">
+          {hasTable && onPin && (
+            <button
+              type="button"
+              onClick={() => onPin(m)}
+              className="btn h-8 px-2"
+              title="PIN do Árbitro"
+              aria-label="PIN do Árbitro"
+            >
+              <KeyRound size={12} />
+            </button>
+          )}
+          <button type="button" onClick={() => onScore(m)} className="btn btn-solid flex-1 h-8">
             Lançar resultado
           </button>
         </div>
       )}
 
       {canAssign && m.status === "draft" && (
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (Number.isInteger(parsedTable) && parsedTable > 0) {
-              onAssign(m.id, parsedTable);
-              setTable("");
-            }
-          }}
-          className="p-2 border-t border-[var(--border-subtle)] flex gap-1.5"
-        >
-          <input
-            type="number"
-            min={1}
-            step={1}
-            placeholder="Nº"
-            value={table}
-            onChange={(e) => setTable(e.target.value)}
-            className="w-16 h-8 px-2 text-xs font-mono rounded border border-[var(--border-strong)] bg-[var(--bg-canvas)] focus:outline-none"
-          />
-          <button type="submit" disabled={!Number.isInteger(parsedTable) || parsedTable <= 0} className="btn btn-wine flex-1 h-8">
-            Atribuir mesa
-          </button>
-        </form>
+        onOpenTablePicker ? (
+          <div className="p-2 border-t border-[var(--border-subtle)]">
+            <button
+              type="button"
+              onClick={() => onOpenTablePicker(m)}
+              className="btn btn-wine w-full h-8 text-xs"
+            >
+              <Table2 size={12} /> Selecionar mesa
+            </button>
+          </div>
+        ) : (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (Number.isInteger(parsedTable) && parsedTable > 0) {
+                onAssign(m.id, parsedTable);
+                setTable("");
+              }
+            }}
+            className="p-2 border-t border-[var(--border-subtle)] flex gap-1.5"
+          >
+            <input
+              type="number"
+              min={1}
+              step={1}
+              placeholder="Nº"
+              value={table}
+              onChange={(e) => setTable(e.target.value)}
+              className="w-16 h-8 px-2 text-xs font-mono rounded border border-[var(--border-strong)] bg-[var(--bg-canvas)] focus:outline-none"
+            />
+            <button type="submit" disabled={!Number.isInteger(parsedTable) || parsedTable <= 0} className="btn btn-wine flex-1 h-8">
+              Atribuir mesa
+            </button>
+          </form>
+        )
       )}
 
       {canStart && (
         <div className="p-2 border-t border-[var(--border-subtle)] space-y-1.5">
           <div className="flex gap-1.5">
             {hasTable ? (
-              <button type="button" onClick={() => onUnassign(m.id)} className="btn h-8 px-2.5" title="Retirar mesa" aria-label="Retirar mesa">
-                <Undo2 size={12} />
-              </button>
+              onOpenTablePicker ? (
+                <button
+                  type="button"
+                  onClick={() => onOpenTablePicker(m)}
+                  className="btn h-8 px-2 text-xs"
+                  title="Alterar mesa"
+                  aria-label="Alterar mesa"
+                >
+                  <Table2 size={12} />
+                </button>
+              ) : (
+                <button type="button" onClick={() => onUnassign(m.id)} className="btn h-8 px-2.5" title="Retirar mesa" aria-label="Retirar mesa">
+                  <Undo2 size={12} />
+                </button>
+              )
             ) : (
               <button
                 type="button"
-                onClick={() => setShowTableInput((v) => !v)}
+                onClick={() => (onOpenTablePicker ? onOpenTablePicker(m) : setShowTableInput((v) => !v))}
                 className="btn h-8 px-2.5 text-xs"
-                title="Atribuir mesa"
+                title="Selecionar mesa"
               >
                 <Table2 size={12} /> Mesa
+              </button>
+            )}
+            {hasTable && onPin && (
+              <button
+                type="button"
+                onClick={() => onPin(m)}
+                className="btn h-8 px-2 text-xs"
+                title="PIN do Árbitro"
+                aria-label="PIN do Árbitro"
+              >
+                <KeyRound size={12} />
               </button>
             )}
             <button type="button" onClick={() => onStart(m.id)} className="btn btn-go flex-1 h-8">
               <Play size={12} /> Iniciar
             </button>
           </div>
-          {canAssign && showTableInput && (
+          {!onOpenTablePicker && canAssign && showTableInput && (
             <form
               onSubmit={(e) => {
                 e.preventDefault();

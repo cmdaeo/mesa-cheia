@@ -10,7 +10,8 @@ export class SyncSocket {
   constructor(
     private url: string,
     private listener: Listener,
-    private onStatus?: (s: SocketStatus) => void
+    private onStatus?: (s: SocketStatus) => void,
+    private onOpenPayload?: () => unknown
   ) {}
 
   connect() {
@@ -28,6 +29,10 @@ export class SyncSocket {
     ws.onopen = () => {
       this.retryMs = 1000;
       this.onStatus?.("open");
+      const initial = this.onOpenPayload?.();
+      if (initial && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify(initial));
+      }
       this.pingTimer = window.setInterval(() => {
         if (ws.readyState === WebSocket.OPEN) {
           ws.send(JSON.stringify({ type: "ping" }));

@@ -18,7 +18,6 @@ export const UNITS: Array<{ id: ScoreUnit; label: string; short: string; hint: s
   { id: "player", label: "Por pessoa", short: "Pessoa", hint: "Cada pessoa conta o seu; a equipa soma o plantel inteiro." },
 ];
 
-/** Régua do jogo - não confundir com os formatos de torneio em domain.ts. */
 export const SCORE_MODES: Array<{ id: ScoreMode; label: string; short: string; hint: string; hue: string }> = [
   { id: "free", label: "Marcador livre", short: "Livre", hint: "Golos, sets, o que quiseres. Ganha quem tiver mais.", hue: "var(--azure)" },
   { id: "race", label: "Primeiro a X", short: "Corrida", hint: "O jogo só fecha quando um lado chega ao alvo.", hue: "var(--felt)" },
@@ -54,7 +53,6 @@ export function defaultScoring(mode: GameMode | string): ScoringConfig {
   };
 }
 
-/** Acoplamentos estruturais, iguais aos do backend. */
 export function normalizeScoring(s: ScoringConfig, mode: GameMode | string): ScoringConfig {
   const out = { ...s };
   if (out.mode === "split") out.unit = "team";
@@ -143,7 +141,6 @@ export function rulerChanged(next: ScoringConfig, prev: ScoringConfig) {
 export const totalOf = (s: ScoringConfig, raw: number, members: number) =>
   s.unit === "player" ? Math.max(0, Math.round(raw)) * Math.max(1, members) : Math.max(0, Math.round(raw));
 
-/** Valida pontuação em modo "race", suportando vantagem mínima (>= 2) e teto opcional. */
 export function validateRaceScore(a: number, b: number, s: ScoringConfig): string | null {
   const lead = s.min_lead ?? 1;
   if (lead >= 2) {
@@ -248,7 +245,6 @@ export interface ResolveSetsOpts {
   softDraw?: boolean;
 }
 
-/** Valida e contabiliza sets (Best-of-X) para jogos multi-set */
 export function resolveSets(
   sets: [number, number][],
   bestOfOrOpts?: number | ResolveSetsOpts,
@@ -411,7 +407,7 @@ export function primaryMetric(
     return row.match_points + (row.penalty_points ?? 0);
   }
   if (s && mode && mode !== "league" && s.victory !== "points") {
-    return row.wins ?? 0;
+    return (row.wins ?? 0) + (row.penalty_points ?? 0);
   }
   if (s && typeof row.wins === "number") {
     return pointsOf(s, {
@@ -472,7 +468,8 @@ export function sortTeamsBy(
   matches?: Match[]
 ) {
   const byPoints = mode === "league" || s.victory === "points";
-  const key = (t: TeamView) => (byPoints ? pointsOf(s, t) : t.wins);
+  const key = (t: TeamView) =>
+    byPoints ? pointsOf(s, t) : t.wins + (t.penalty_points ?? 0);
   const chain: Tiebreaker[] =
     tiebreakers && tiebreakers.length > 0 ? tiebreakers : ["point_diff", "points_for"];
 
@@ -546,8 +543,6 @@ export function victoryLabel(s: ScoringConfig, mode: string) {
   return `${s.target_wins} ${victoryMeta(s.victory).unit}`;
 }
 
-/** Frase completa e explícita do que está em vigor. */
-/** Frase completa e explícita do que está em vigor. */
 export function scoringSentence(s: ScoringConfig, mode: string, teamSize: number): string[] {
   const out: string[] = [];
   const who = s.unit === "player" ? "cada pessoa" : "cada equipa";
@@ -589,7 +584,7 @@ export function victoryProgress(
 ) {
   if (isClosedMode(mode)) return null;
   return {
-    value: s.victory === "points" ? pointsOf(s, t) : t.wins,
+    value: s.victory === "points" ? pointsOf(s, t) : t.wins + (t.penalty_points ?? 0),
     target: s.target_wins,
     unit: victoryMeta(s.victory).unit,
   };

@@ -35,7 +35,6 @@ export default function Registration() {
   const pb = PLAYBOOK[mode];
   const individual = isIndividual(mode);
   const size = cfg.team_size;
-  /** Só knockout e liga aceitam pessoas avulsas e agrupam-nas no arranque. */
   const acceptsLoose = mode === "knockout" || mode === "league";
 
   const refresh = useCallback(async () => {

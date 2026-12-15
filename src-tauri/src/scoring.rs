@@ -258,6 +258,18 @@ impl Scoring {
         size_b: usize,
         tournament_mode: &str,
     ) -> Result<(u32, u32), DbError> {
+        self.resolve_with_opts(raw_a, raw_b, size_a, size_b, tournament_mode, false)
+    }
+
+    pub fn resolve_with_opts(
+        &self,
+        raw_a: u32,
+        raw_b: u32,
+        size_a: usize,
+        size_b: usize,
+        tournament_mode: &str,
+        allow_draw_override: bool,
+    ) -> Result<(u32, u32), DbError> {
         let lead = self.min_lead.unwrap_or(1);
         let uncapped_deuce = self.mode == ScoreMode::Race && lead >= 2 && self.point_cap.is_none();
         if !uncapped_deuce && (raw_a > SCORE_MAX || raw_b > SCORE_MAX) {
@@ -276,7 +288,7 @@ impl Scoring {
                     )));
                 }
             }
-            ScoreMode::Race => {
+            ScoreMode::Race if !allow_draw_override => {
                 if lead >= 2 {
                     let top = a.max(b);
                     let diff = a.abs_diff(b);
@@ -328,10 +340,10 @@ impl Scoring {
                     }
                 }
             }
-            ScoreMode::Free => {}
+            ScoreMode::Race | ScoreMode::Free => {}
         }
 
-        if a == b && !self.allow_draws {
+        if a == b && !self.allow_draws && !allow_draw_override {
             return Err(DbError::Validation(if tournament_mode == "knockout" {
                 "Eliminatória não admite empates - alguém tem de passar".into()
             } else {
@@ -425,5 +437,33 @@ pub fn victory_of(s: &str) -> Option<Victory> {
         "points" => Some(Victory::Points),
         "rounds" => Some(Victory::Rounds),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn race_min_lead_and_cap_validation() {
+        let mut s = Scoring::race(21);
+        s.min_lead = Some(2);
+        s.point_cap = Some(30);
+        s.normalize("league");
+        assert!(s.validate("league").is_ok());
+
+        assert!(s.resolve(21, 20, 1, 1, "league").is_err());
+        assert_eq!(s.resolve(22, 20, 1, 1, "league").unwrap(), (22, 20));
+        assert_eq!(s.resolve(30, 29, 1, 1, "league").unwrap(), (30, 29));
+        assert!(s.resolve(31, 29, 1, 1, "league").is_err());
+    }
+
+    #[test]
+    fn soft_draw_override_permits_tied_race() {
+        let mut s = Scoring::race(21);
+        s.min_lead = Some(2);
+        s.allow_draws = false;
+        assert!(s.resolve(15, 15, 1, 1, "league").is_err());
+        assert_eq!(s.resolve_with_opts(15, 15, 1, 1, "league", true).unwrap(), (15, 15));
     }
 }

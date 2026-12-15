@@ -9,6 +9,7 @@ interface Props {
   mode: string;
   teamSize: number;
   disabled?: boolean;
+  sections?: "all" | "match" | "tournament";
 }
 
 const POINT_KEYS = [
@@ -49,11 +50,13 @@ const QUICK_SCORING_PRESETS: Array<{
   },
 ];
 
-export default function ScoringPanel({ value, onChange, mode, teamSize, disabled }: Props) {
+export default function ScoringPanel({ value, onChange, mode, teamSize, disabled, sections = "all" }: Props) {
   const set = (patch: Partial<ScoringConfig>) => onChange(normalizeScoring({ ...value, ...patch }, mode));
   const sm = scoreModeMeta(value.mode);
   const closed = isClosedMode(mode);
   const hasMinLead = value.mode === "race" && (value.min_lead ?? 1) >= 2;
+  const showMatch = sections === "all" || sections === "match";
+  const showTournament = sections === "all" || sections === "tournament";
 
   const example = useMemo(() => {
     if (value.mode === "split") {
@@ -73,6 +76,7 @@ export default function ScoringPanel({ value, onChange, mode, teamSize, disabled
 
   return (
     <div className="space-y-6">
+      {showMatch && (
       <div>
         <Label icon={<Target size={14} />} text="Como se decide um jogo?" />
 
@@ -92,7 +96,7 @@ export default function ScoringPanel({ value, onChange, mode, teamSize, disabled
                 type="button"
                 disabled={disabled}
                 onClick={() => set(qp.patch)}
-                className="h-6 px-2.5 rounded-full text-[11px] font-semibold border transition disabled:opacity-40"
+                className="h-7 px-2.5 rounded-md text-[11px] font-semibold border transition disabled:opacity-40 whitespace-nowrap"
                 style={{
                   background: active ? "color-mix(in oklab, var(--felt) 16%, var(--bg-surface))" : "var(--bg-subtle)",
                   borderColor: active ? "var(--felt)" : "var(--border-subtle)",
@@ -251,8 +255,9 @@ export default function ScoringPanel({ value, onChange, mode, teamSize, disabled
           </span>
         </div>
       </div>
+      )}
 
-      {value.mode !== "split" && (
+      {showMatch && value.mode !== "split" && (
         <div>
           <Label icon={<Users size={14} />} text="Quem marca os pontos?" />
           <div className="seg">
@@ -274,6 +279,7 @@ export default function ScoringPanel({ value, onChange, mode, teamSize, disabled
         </div>
       )}
 
+      {showTournament && (
       <div>
         <Label icon={<Trophy size={14} />} text="Como se vence o torneio?" />
         <div className="seg mb-3">
@@ -313,8 +319,9 @@ export default function ScoringPanel({ value, onChange, mode, teamSize, disabled
           </div>
         )}
       </div>
+      )}
 
-      {(value.victory === "points" || value.victory === "rounds") && (
+      {showTournament && (value.victory === "points" || value.victory === "rounds") && (
         <div>
           <Label icon={<Handshake size={14} />} text="Tabela de pontos (Vitória / Empate / Derrota)" />
           <div className="grid grid-cols-3 gap-2">
@@ -361,7 +368,7 @@ export default function ScoringPanel({ value, onChange, mode, teamSize, disabled
         </div>
       )}
 
-      {!closed && (
+      {showMatch && !closed && (
         <div className="space-y-3 pt-2 border-t border-[var(--border-subtle)]">
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">

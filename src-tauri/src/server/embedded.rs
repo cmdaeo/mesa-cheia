@@ -10,7 +10,19 @@ use rust_embed::RustEmbed;
 struct Assets;
 
 pub async fn static_handler(uri: Uri) -> Response {
-    let path = uri.path().trim_start_matches('/');
+    // Nunca devolver o index.html (SPA fallback) para rotas de API desconhecidas:
+    // o cliente tentaria fazer JSON.parse de HTML. Devolve 404 JSON.
+    let raw_path = uri.path();
+    if raw_path == "/api" || raw_path.starts_with("/api/") {
+        return (
+            StatusCode::NOT_FOUND,
+            [(header::CONTENT_TYPE, "application/json; charset=utf-8")],
+            Body::from("{\"error\":\"Endpoint não encontrado\"}"),
+        )
+            .into_response();
+    }
+
+    let path = raw_path.trim_start_matches('/');
     let path = if path.is_empty() { "index.html" } else { path };
 
     if let Some(content) = Assets::get(path) {

@@ -23,14 +23,33 @@ interface Props {
   onUpdated: () => void;
 }
 
-const EMPTY_STAGE = (index = 1): StageConfig => ({
+function advancementQualifiers(adv?: AdvancementRule): number {
+  if (!adv) return 4;
+  if (adv.type === "top_n") return Math.max(1, adv.count);
+  if (adv.type === "top_n_per_group") return Math.max(1, adv.groups * adv.per_group);
+  return 4;
+}
+
+const EMPTY_STAGE = (index = 1, prevStage?: StageConfig): StageConfig => ({
   name: `Fase ${index}`,
   format: "knockout",
-  team_size: 2,
-  team_formation: { type: "register_all", draw_order: "shuffle" },
-  advancement: { type: "top_n", count: 4, tiebreakers: ["wins", "point_diff"] },
+  team_size: prevStage?.team_size ?? 2,
+  team_formation:
+    index > 1
+      ? {
+          type: "promote_top_n",
+          from_stage_index: index - 2,
+          count: advancementQualifiers(prevStage?.advancement),
+          tiebreakers: ["wins", "point_diff"],
+          draw_order: "seeded",
+        }
+      : { type: "register_all", draw_order: "shuffle" },
+  advancement:
+    index > 1
+      ? { type: "winning_team" }
+      : { type: "top_n", count: 4, tiebreakers: ["wins", "point_diff"] },
   scheduling: { conditions: [], logic: "all", enabled: false },
-  match_priority: 100,
+  match_priority: index > 1 ? Math.max(0, 100 - (index - 1) * 40) : 100,
 });
 
 function buildFormation(
@@ -136,7 +155,38 @@ export default function PipelineBuilder({ tournamentId, stages, priorityRules, o
   }
 
   function updateStage(idx: number, patch: Partial<StageConfig>) {
-    setDraft((prev) => prev.map((s, i) => (i === idx ? { ...s, ...patch } : s)));
+    setDraft((prev) => {
+      const next = prev.map((s, i) => (i === idx ? { ...s, ...patch } : s));
+      if (patch.advancement && idx + 1 < next.length) {
+        const nextStage = next[idx + 1];
+        if (
+          nextStage.team_formation.type === "promote_top_n" &&
+          nextStage.team_formation.from_stage_index === idx &&
+          (patch.advancement.type === "top_n" || patch.advancement.type === "top_n_per_group")
+        ) {
+          next[idx + 1] = {
+            ...nextStage,
+            team_formation: {
+              ...nextStage.team_formation,
+              count: advancementQualifiers(patch.advancement),
+            },
+          };
+        }
+      }
+      if (patch.team_formation?.type === "promote_top_n") {
+        const srcIdx = patch.team_formation.from_stage_index;
+        if (srcIdx >= 0 && srcIdx < next.length && next[srcIdx].advancement.type === "top_n") {
+          next[srcIdx] = {
+            ...next[srcIdx],
+            advancement: {
+              ...next[srcIdx].advancement,
+              count: patch.team_formation.count,
+            },
+          };
+        }
+      }
+      return next;
+    });
   }
 
   function moveStage(idx: number, dir: -1 | 1) {
@@ -159,7 +209,7 @@ export default function PipelineBuilder({ tournamentId, stages, priorityRules, o
         <div className="flex gap-1.5">
           <button
             type="button"
-            onClick={() => setDraft([...draft, EMPTY_STAGE(draft.length + 1)])}
+            onClick={() => setDraft([...draft, EMPTY_STAGE(draft.length + 1, draft[draft.length - 1])])}
             className="btn h-7 text-[10px]"
           >
             <Plus size={11} /> Stage

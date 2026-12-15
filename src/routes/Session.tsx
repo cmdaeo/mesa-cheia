@@ -27,7 +27,7 @@ export default function Session() {
   }
 
   useEffect(() => {
-    if (isDesktop) refresh();
+    refresh();
   }, []);
 
   async function start() {
@@ -55,14 +55,18 @@ export default function Session() {
 
   async function savePassword(e: React.FormEvent) {
     e.preventDefault();
-    if (password.length < 4) return;
+    if (password.length > 0 && password.length < 4) return;
     setBusy(true);
     try {
       await api.setAdminPassword(password);
       setPassword("");
       await refresh();
       useAuth.getState().refresh();
-      toast.success("Password alterada. Todas as sessões remotas foram terminadas.");
+      toast.success(
+        password
+          ? "Password alterada. Todas as sessões remotas foram terminadas."
+          : "Password removida - acesso livre ativado."
+      );
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err));
     } finally {
@@ -70,23 +74,19 @@ export default function Session() {
     }
   }
 
-  if (!isDesktop) {
-    return (
-      <AppShell title="Acesso remoto" showBack>
-        <div className="surface-card rounded-xl p-6 text-xs text-[var(--text-secondary)]">
-          A configuração do servidor remoto só está disponível no computador principal.
-        </div>
-      </AppShell>
-    );
-  }
-
   const selected =
     selectedTid && Number.isFinite(selectedTid)
       ? tournaments.find((t) => t.id === selectedTid) ?? null
       : tournaments.find((t) => t.status === "running") ?? null;
 
-  const base = info?.running && info.ip && info.port ? `http://${info.ip}:${info.port}` : null;
-  const url = base ? (selected ? `${base}/tournament/${selected.id}` : `${base}/`) : null;
+  const base =
+    info?.running && info.ip && info.port
+      ? `http://${info.ip}:${info.port}`
+      : !isDesktop && typeof window !== "undefined"
+      ? window.location.origin
+      : null;
+
+  const url = base ? (selected ? `${base}/tournament/${selected.id}?mobile=1` : `${base}/`) : null;
   const bigUrl = base && selected ? `${base}/tournament/${selected.id}/bigscreen` : null;
 
   async function copy(text: string) {
@@ -114,25 +114,32 @@ export default function Session() {
                 <Radio size={16} style={{ color: "var(--wine)" }} />
                 <h2 className="text-sm font-bold">Servidor na rede local</h2>
               </div>
-              <span className="chip" style={{ color: info?.running ? "var(--felt)" : "var(--text-muted)" }}>
-                {info?.running && <span className="w-1.5 h-1.5 rounded-full bg-current animate-live" />}
-                {info?.running ? "Ativo" : "Desligado"}
+              <span className="chip" style={{ color: info?.running || !isDesktop ? "var(--felt)" : "var(--text-muted)" }}>
+                {(info?.running || !isDesktop) && <span className="w-1.5 h-1.5 rounded-full bg-current animate-live" />}
+                {info?.running || !isDesktop ? "Ativo" : "Desligado"}
               </span>
             </div>
             <p className="text-xs text-[var(--text-secondary)] mb-4 leading-relaxed">
               Quando ativo, qualquer pessoa ligada ao Wi-Fi do espaço pode ver a classificação
               no telemóvel. Só quem tiver a password de operador consegue lançar resultados.
             </p>
-            {info?.running ? (
-              <button onClick={stop} disabled={busy} className="btn" style={{ color: "var(--clay)", borderColor: "var(--clay)" }}>
-                Desligar servidor
-              </button>
+            {isDesktop ? (
+              info?.running ? (
+                <button onClick={stop} disabled={busy} className="btn" style={{ color: "var(--clay)", borderColor: "var(--clay)" }}>
+                  Desligar servidor
+                </button>
+              ) : (
+                <button onClick={start} disabled={busy} className="btn btn-go">
+                  Ligar servidor (porta 8080)
+                </button>
+              )
             ) : (
-              <button onClick={start} disabled={busy} className="btn btn-go">
-                Ligar servidor (porta 8080)
-              </button>
+              <div className="text-xs font-mono text-[var(--text-secondary)] surface-subtle rounded-lg px-3 py-2">
+                Servidor web ativo em {typeof window !== "undefined" ? window.location.host : "localhost:3000"}
+                {info?.ip ? ` (LAN: ${info.ip})` : ""}
+              </div>
             )}
-            {info?.running && info.port && (
+            {isDesktop && info?.running && info.port && (
               <div className="mt-3 font-mono text-[11px] text-[var(--text-muted)]">
                 {info.ip}:{info.port}
               </div>
@@ -161,6 +168,29 @@ export default function Session() {
                 Guardar
               </button>
             </form>
+            {info?.has_password && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  try {
+                    await api.setAdminPassword("");
+                    await refresh();
+                    useAuth.getState().refresh();
+                    toast.success("Password removida");
+                  } catch (err) {
+                    toast.error(err instanceof Error ? err.message : String(err));
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+                className="btn h-8 mt-3 text-xs"
+                style={{ color: "var(--clay)" }}
+              >
+                Remover password
+              </button>
+            )}
           </section>
         </div>
 

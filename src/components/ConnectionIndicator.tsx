@@ -47,7 +47,6 @@ export default function ConnectionIndicator() {
     });
   };
 
-  // Hook window.fetch (covers both browser HTTP and Tauri v2 WebView2 IPC calls)
   useEffect(() => {
     const origFetch = window.fetch.bind(window);
     let hooked = false;
@@ -124,7 +123,7 @@ export default function ConnectionIndicator() {
         if (e?.type === "pong") {
           if (typeof e.ts === "number" && e.ts > 0) {
             const now = e.ts > 1e12 ? Date.now() : performance.now();
-            record(now - e.ts);
+            record(Math.max(1, now - e.ts));
           } else if (pingStart.current > 0) {
             record(performance.now() - pingStart.current);
             pingStart.current = 0;

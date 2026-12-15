@@ -8,20 +8,34 @@ import { formatDateTime, formatDay } from "../lib/domain";
 
 const ACTION_META: Record<string, { label: string; hue: string }> = {
   create_tournament: { label: "Criou torneio", hue: "var(--azure)" },
+  update_tournament: { label: "Atualizou torneio", hue: "var(--azure)" },
   delete_tournament: { label: "Apagou torneio", hue: "var(--clay)" },
   start_tournament: { label: "Arrancou torneio", hue: "var(--felt)" },
   restart_tournament: { label: "Reiniciou torneio", hue: "var(--brass)" },
   finish_tournament: { label: "Terminou torneio", hue: "var(--brass)" },
   next_round: { label: "Gerou nova ronda", hue: "var(--violet)" },
   add_team: { label: "Inscreveu equipa", hue: "var(--felt)" },
+  update_team: { label: "Atualizou equipa", hue: "var(--azure)" },
   add_player: { label: "Inscreveu jogador", hue: "var(--felt)" },
   remove_team: { label: "Removeu equipa", hue: "var(--clay)" },
   remove_player: { label: "Removeu jogador", hue: "var(--clay)" },
+  withdraw_team: { label: "Retirou equipa", hue: "var(--clay)" },
+  withdraw_player: { label: "Retirou jogador", hue: "var(--clay)" },
+  substitute_player: { label: "Substituiu jogador", hue: "var(--azure)" },
+  apply_penalty: { label: "Aplicou penalização", hue: "var(--clay)" },
   assign_table: { label: "Atribuiu mesa", hue: "var(--wine)" },
   unassign_table: { label: "Retirou mesa", hue: "var(--text-muted)" },
+  create_table: { label: "Criou mesa", hue: "var(--felt)" },
+  update_table: { label: "Atualizou mesa", hue: "var(--azure)" },
+  delete_table: { label: "Apagou mesa", hue: "var(--clay)" },
+  auto_assign: { label: "Auto-atribuiu mesa", hue: "var(--wine)" },
+  generate_pin: { label: "Gerou PIN de árbitro", hue: "var(--brass)" },
+  submit_referee_result: { label: "Árbitro submeteu resultado", hue: "var(--felt)" },
   start_match: { label: "Iniciou partida", hue: "var(--felt)" },
   register_result: { label: "Registou resultado", hue: "var(--azure)" },
   revert_result: { label: "Reverteu resultado", hue: "var(--brass)" },
+  update_pipeline: { label: "Atualizou pipeline", hue: "var(--violet)" },
+  advance_stage: { label: "Avançou fase", hue: "var(--violet)" },
 };
 
 const ENTITY_LABEL: Record<string, string> = {
@@ -29,6 +43,11 @@ const ENTITY_LABEL: Record<string, string> = {
   team: "equipa",
   player: "jogador",
   match: "jogo",
+  table: "mesa",
+  penalty: "penalização",
+  stage: "fase",
+  pipeline: "pipeline",
+  auth: "sessão",
 };
 
 export default function Audit() {

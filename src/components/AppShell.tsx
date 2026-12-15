@@ -5,6 +5,7 @@ import { PRODUCT_NAME } from "../lib/branding";
 import { api, isDesktop } from "../lib/api";
 import LoginModal from "./LoginModal";
 import ConnectionIndicator from "./ConnectionIndicator";
+import RefereeRequestInbox from "./RefereeRequestInbox";
 import { getTheme, toggleTheme } from "../lib/theme";
 import { useAuth } from "../lib/auth";
 
@@ -139,6 +140,7 @@ export default function AppShell({
       </main>
 
       <ConnectionIndicator />
+      <RefereeRequestInbox />
 
       {showLogin && (
         <LoginModal onClose={() => setShowLogin(false)} onSuccess={() => setShowLogin(false)} />

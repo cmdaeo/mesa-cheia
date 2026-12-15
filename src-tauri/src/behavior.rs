@@ -97,16 +97,20 @@ impl Behavior {
 
 pub fn pairing_of(s: &str) -> Option<Pairing> {
     match s {
-        "level" => Some(Pairing::Level), "random" => Some(Pairing::Random),
-        "mexicano" => Some(Pairing::Mexicano), "americano" => Some(Pairing::Americano),
+        "level" => Some(Pairing::Level),
+        "random" => Some(Pairing::Random),
+        "mexicano" => Some(Pairing::Mexicano),
+        "americano" => Some(Pairing::Americano),
         _ => None,
     }
 }
 
 pub fn draw_of(s: &str) -> Option<DrawOrder> {
     match s {
-        "shuffle" => Some(DrawOrder::Shuffle), "arrival" => Some(DrawOrder::Arrival),
-        "pots" => Some(DrawOrder::Pots), "seeded" => Some(DrawOrder::Seeded),
+        "shuffle" => Some(DrawOrder::Shuffle),
+        "arrival" => Some(DrawOrder::Arrival),
+        "pots" => Some(DrawOrder::Pots),
+        "seeded" => Some(DrawOrder::Seeded),
         _ => None,
     }
 }

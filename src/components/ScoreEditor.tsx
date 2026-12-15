@@ -11,7 +11,16 @@ interface Props {
   scoring: ScoringConfig;
   mode: string;
   isAdmin?: boolean;
-  onSubmit: (a: number, b: number, resultType: string, sets?: [number, number][]) => void;
+  allowForfeit?: boolean;
+  matchKey?: string | number;
+  submitLabel?: string;
+  onSubmit: (
+    a: number,
+    b: number,
+    resultType: string,
+    sets?: [number, number][],
+    winner?: "a" | "b"
+  ) => void;
 }
 
 const STEPS = [-10, -1, 1, 10] as const;
@@ -24,6 +33,9 @@ export default function ScoreEditor({
   scoring,
   mode,
   isAdmin = true,
+  allowForfeit = true,
+  matchKey,
+  submitLabel = "Confirmar",
   onSubmit,
 }: Props) {
   const [isForfeit, setIsForfeit] = useState(false);
@@ -60,7 +72,7 @@ export default function ScoreEditor({
     setShowSets(false);
     firstInput.current?.focus();
     firstInput.current?.select();
-  }, [scoring.mode, scoring.target, scoring.unit, teamAName, teamBName]);
+  }, [scoring.mode, scoring.target, scoring.min_lead, scoring.point_cap, scoring.unit, teamAName, teamBName, matchKey]);
 
   const setSide = (side: "a" | "b", value: number) => {
     const clean = Number.isFinite(value) ? Math.max(0, Math.round(value)) : 0;
@@ -91,6 +103,14 @@ export default function ScoreEditor({
   );
 
   const resolved = useMemo(() => {
+    if (isForfeit) {
+      return {
+        a: forfeitWinner === "a" ? forfeitWinScore : 0,
+        b: forfeitWinner === "a" ? 0 : forfeitWinScore,
+        error: null,
+        winner: forfeitWinner,
+      };
+    }
     if (hasSets && setsSummary) {
       return {
         a: setsSummary.setsA,
@@ -99,14 +119,7 @@ export default function ScoreEditor({
         winner: setsSummary.winner,
       };
     }
-    return resolveScore(
-      scoring,
-      isForfeit ? (forfeitWinner === "a" ? forfeitWinScore : 0) : a,
-      isForfeit ? (forfeitWinner === "a" ? 0 : forfeitWinScore) : b,
-      sizeA,
-      sizeB,
-      mode
-    );
+    return resolveScore(scoring, a, b, sizeA, sizeB, mode);
   }, [hasSets, setsSummary, scoring, isForfeit, forfeitWinner, forfeitWinScore, a, b, sizeA, sizeB, mode]);
 
   const canShowSoftDraw = isAdmin && mode !== "knockout" && !isForfeit && Boolean(scoring.allow_soft_draw);
@@ -125,7 +138,8 @@ export default function ScoreEditor({
         forfeitWinner === "a" ? forfeitWinScore : 0,
         forfeitWinner === "a" ? 0 : forfeitWinScore,
         "forfeit",
-        undefined
+        undefined,
+        forfeitWinner
       );
     } else if (hasSets && setsSummary) {
       onSubmit(setsSummary.setsA, setsSummary.setsB, "manual", sets);
@@ -231,16 +245,18 @@ export default function ScoreEditor({
               <span className="text-[var(--text-secondary)]">Registar Sets</span>
             </label>
           )}
-          <label className="flex items-center gap-1.5 text-xs cursor-pointer select-none">
-            <input
-              type="checkbox"
-              checked={isForfeit}
-              onChange={(e) => setIsForfeit(e.target.checked)}
-              className="accent-[var(--clay)]"
-            />
-            <Flag size={12} className="text-[var(--clay)]" />
-            <span className="text-[var(--clay)]">Forfeit / W.O.</span>
-          </label>
+          {allowForfeit && (
+            <label className="flex items-center gap-1.5 text-xs cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={isForfeit}
+                onChange={(e) => setIsForfeit(e.target.checked)}
+                className="accent-[var(--clay)]"
+              />
+              <Flag size={12} className="text-[var(--clay)]" />
+              <span className="text-[var(--clay)]">Forfeit / W.O.</span>
+            </label>
+          )}
         </div>
       </div>
 
@@ -478,7 +494,7 @@ export default function ScoreEditor({
             </button>
           )}
           <button type="button" onClick={handleSubmit} disabled={!!resolved.error} className="btn btn-go shrink-0" title="Ctrl+Enter">
-            <Check size={14} /> Confirmar
+            <Check size={14} /> {submitLabel}
           </button>
         </div>
       </div>

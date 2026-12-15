@@ -1,4 +1,3 @@
-// src/lib/theme.ts
 export type Theme = "light" | "dark";
 
 export function getTheme(): Theme {

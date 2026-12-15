@@ -9,6 +9,7 @@ import BigScreen from "./routes/BigScreen";
 import NewTournament from "./routes/NewTournament";
 import Setup from "./routes/Setup";
 import Audit from "./routes/Audit";
+import Referee from "./routes/Referee";
 import { Toaster } from "./lib/toast";
 import { api, isDesktop } from "./lib/api";
 import { clearMobileTournament, getMobileTournament, setMobileTournament } from "./lib/mobile";
@@ -21,13 +22,22 @@ function MobileGate({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (isDesktop) return;
+
+    const params = new URLSearchParams(location.search);
+    if (params.get("host") === "1") {
+      clearMobileTournament();
+      setChecked(null);
+      return;
+    }
+
     const direct = location.pathname.match(/^\/tournament\/(\d+)$/);
-    if (direct) setMobileTournament(Number(direct[1]));
+    if (direct && (params.get("mobile") === "1" || params.get("guest") === "1")) {
+      setMobileTournament(Number(direct[1]));
+    }
 
     const tid = getMobileTournament();
     if (!tid) return;
 
-    // Se o torneio deixou de existir, liberta o telemóvel em vez de o prender num 404.
     if (checked !== tid) {
       setChecked(tid);
       api.getTournament(tid).catch(() => {
@@ -42,7 +52,7 @@ function MobileGate({ children }: { children: React.ReactNode }) {
       location.pathname.startsWith("/audit") ||
       location.pathname.startsWith("/new-tournament");
     if (locked) navigate(`/tournament/${tid}`, { replace: true });
-  }, [location.pathname, navigate, checked]);
+  }, [location.pathname, location.search, navigate, checked]);
 
   return <>{children}</>;
 }
@@ -91,7 +101,9 @@ export default function App() {
           <Route path="/tournament/:id/manage" element={<Manage />} />
           <Route path="/tournament/:id/bigscreen" element={<BigScreen />} />
           <Route path="/session/:id" element={<Session />} />
+          <Route path="/session" element={<Session />} />
           <Route path="/audit" element={<Audit />} />
+          <Route path="/referee" element={<Referee />} />
           <Route path="*" element={<NotFound />} />
         </Routes>
         <Toaster />

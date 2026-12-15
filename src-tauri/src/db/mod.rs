@@ -14,10 +14,14 @@ pub enum DbError {
     TimeError,
     #[error("Validação: {0}")]
     Validation(String),
+    #[error("Não autorizado: {0}")]
+    Unauthorized(String),
     #[error("Não encontrado")]
     NotFound,
     #[error("PIN inválido ou expirado")]
     InvalidPin,
+    #[error("{0}")]
+    Conflict(String),
     #[error("{0}")]
     Internal(String),
 }
@@ -61,7 +65,6 @@ impl AppDb {
     fn migrate(conn: &mut Connection) -> Result<(), DbError> {
         let tx = conn.transaction()?;
 
-        // 1. Create all tables with Phase 1-6 columns natively included
         tx.execute_batch(
             r#"
             CREATE TABLE IF NOT EXISTS tournaments (
@@ -133,6 +136,18 @@ impl AppDb {
                 match_id INTEGER, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,
                 FOREIGN KEY(table_id) REFERENCES tables(id) ON DELETE CASCADE
             );
+            CREATE TABLE IF NOT EXISTS referee_claims (
+                table_id INTEGER PRIMARY KEY,
+                tournament_id INTEGER NOT NULL,
+                match_id INTEGER,
+                round INTEGER,
+                referee_client_id TEXT NOT NULL,
+                claimed_at INTEGER NOT NULL,
+                last_seen_at INTEGER NOT NULL,
+                released INTEGER NOT NULL DEFAULT 0,
+                FOREIGN KEY(table_id) REFERENCES tables(id) ON DELETE CASCADE,
+                FOREIGN KEY(tournament_id) REFERENCES tournaments(id) ON DELETE CASCADE
+            );
             CREATE TABLE IF NOT EXISTS player_draw_prefs (
                 player_id INTEGER NOT NULL, pref_type TEXT NOT NULL, target_id INTEGER NOT NULL,
                 PRIMARY KEY (player_id, pref_type, target_id),
@@ -158,12 +173,29 @@ impl AppDb {
                 created_at INTEGER NOT NULL,
                 FOREIGN KEY(tournament_id) REFERENCES tournaments(id) ON DELETE CASCADE
             );
+            CREATE TABLE IF NOT EXISTS referee_requests (
+                id INTEGER PRIMARY KEY,
+                tournament_id INTEGER NOT NULL,
+                match_id INTEGER NOT NULL,
+                table_id INTEGER NOT NULL,
+                pin TEXT NOT NULL,
+                request_type TEXT NOT NULL,
+                payload_json TEXT,
+                status TEXT NOT NULL DEFAULT 'pending',
+                ignored_by_json TEXT NOT NULL DEFAULT '[]',
+                resolved_by TEXT,
+                resolution_note TEXT,
+                created_at INTEGER NOT NULL,
+                resolved_at INTEGER,
+                FOREIGN KEY(tournament_id) REFERENCES tournaments(id) ON DELETE CASCADE,
+                FOREIGN KEY(match_id) REFERENCES matches(id) ON DELETE CASCADE,
+                FOREIGN KEY(table_id) REFERENCES tables(id) ON DELETE CASCADE
+            );
             CREATE TABLE IF NOT EXISTS audit_log (
                 id INTEGER PRIMARY KEY, ts INTEGER NOT NULL, actor TEXT NOT NULL,
                 action TEXT NOT NULL, entity TEXT NOT NULL, entity_id INTEGER, detail TEXT
             );
 
-            -- Indexes
             CREATE INDEX IF NOT EXISTS idx_penalties_tournament ON penalties(tournament_id, target_type, target_id);
             CREATE INDEX IF NOT EXISTS idx_matches ON matches(tournament_id, round, status);
             CREATE INDEX IF NOT EXISTS idx_matches_table ON matches(table_id, status);
@@ -176,10 +208,12 @@ impl AppDb {
             CREATE INDEX IF NOT EXISTS idx_audit_ts ON audit_log(ts);
             CREATE INDEX IF NOT EXISTS idx_tables_tournament ON tables(tournament_id);
             CREATE INDEX IF NOT EXISTS idx_pins_expires ON table_referee_pins(expires_at);
+            CREATE INDEX IF NOT EXISTS idx_ref_req_status ON referee_requests(status, tournament_id);
+            CREATE INDEX IF NOT EXISTS idx_ref_req_match ON referee_requests(match_id, status);
+            CREATE INDEX IF NOT EXISTS idx_referee_claims_match ON referee_claims(match_id);
             "#,
         )?;
 
-        // 2. Incremental migrations for existing legacy databases (safely ignored if columns exist)
         let _ = tx.execute("ALTER TABLE tournaments ADD COLUMN seed INTEGER NOT NULL DEFAULT 0", []);
         let _ = tx.execute("ALTER TABLE matches ADD COLUMN assigned_at INTEGER", []);
         let _ = tx.execute("ALTER TABLE matches ADD COLUMN bracket_position INTEGER", []);
@@ -196,16 +230,21 @@ impl AppDb {
         let _ = tx.execute("ALTER TABLE matches ADD COLUMN stage TEXT NOT NULL DEFAULT 'main'", []);
         let _ = tx.execute("ALTER TABLE matches ADD COLUMN stage_id INTEGER", []);
 
-        // 3. Data backfills and integrity fixes
         let _ = tx.execute(
             "INSERT OR IGNORE INTO team_members (team_id, player_id, slot)
-             SELECT id, player_a_id, 1 FROM teams WHERE player_a_id IS NOT NULL AND player_a_id > 0", []);
+             SELECT id, player_a_id, 1 FROM teams WHERE player_a_id IS NOT NULL AND player_a_id > 0",
+            [],
+        );
         let _ = tx.execute(
             "INSERT OR IGNORE INTO team_members (team_id, player_id, slot)
-             SELECT id, player_b_id, 2 FROM teams WHERE player_b_id IS NOT NULL AND player_b_id > 0", []);
+             SELECT id, player_b_id, 2 FROM teams WHERE player_b_id IS NOT NULL AND player_b_id > 0",
+            [],
+        );
         let _ = tx.execute(
             "UPDATE matches SET bracket_position = table_no
-             WHERE bracket_position IS NULL AND tournament_id IN (SELECT id FROM tournaments WHERE mode = 'knockout')", []);
+             WHERE bracket_position IS NULL AND tournament_id IN (SELECT id FROM tournaments WHERE mode = 'knockout')",
+            [],
+        );
         let _ = tx.execute(
             "INSERT INTO penalties (tournament_id, target_type, target_id, points, reason, created_at)
              SELECT tournament_id, 'team', id, penalty_points, 'legacy_migration', strftime('%s','now')
@@ -229,7 +268,6 @@ impl AppDb {
             [],
         );
 
-        // Phase 4: Backfill legacy table_no into named tables
         let tournaments: Vec<i64> = {
             let mut s = tx.prepare("SELECT id FROM tournaments")?;
             s.query_map([], |r| r.get::<_, i64>(0))?.collect::<Result<_, _>>()?
@@ -240,15 +278,23 @@ impl AppDb {
                 s.query_map(rusqlite::params![tid], |r| r.get::<_, i64>(0))?.collect::<Result<_, _>>()?
             };
             for tn in table_nos {
-                let existing: Option<i64> = tx.query_row(
-                    "SELECT id FROM tables WHERE tournament_id = ?1 AND name = ?2",
-                    rusqlite::params![tid, format!("Mesa {}", tn)], |r| r.get(0)).optional()?;
+                let existing: Option<i64> = tx
+                    .query_row(
+                        "SELECT id FROM tables WHERE tournament_id = ?1 AND name = ?2",
+                        rusqlite::params![tid, format!("Mesa {}", tn)],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
                 if existing.is_none() {
-                    tx.execute("INSERT INTO tables (tournament_id, name, display_order) VALUES (?1, ?2, ?3)",
-                        rusqlite::params![tid, format!("Mesa {}", tn), tn])?;
+                    tx.execute(
+                        "INSERT INTO tables (tournament_id, name, display_order) VALUES (?1, ?2, ?3)",
+                        rusqlite::params![tid, format!("Mesa {}", tn), tn],
+                    )?;
                     let new_id = tx.last_insert_rowid();
-                    tx.execute("UPDATE matches SET table_id = ?1 WHERE tournament_id = ?2 AND table_no = ?3",
-                        rusqlite::params![new_id, tid, tn])?;
+                    tx.execute(
+                        "UPDATE matches SET table_id = ?1 WHERE tournament_id = ?2 AND table_no = ?3",
+                        rusqlite::params![new_id, tid, tn],
+                    )?;
                 }
             }
         }
@@ -267,12 +313,26 @@ pub fn checkpoint(conn: &Connection) {
     let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
 }
 
-pub fn audit(conn: &Connection, actor: &str, action: &str, entity: &str, entity_id: Option<i64>, detail: Option<&str>) {
+pub fn audit(
+    conn: &Connection,
+    actor: &str,
+    action: &str,
+    entity: &str,
+    entity_id: Option<i64>,
+    detail: Option<&str>,
+) {
     let _ = conn.execute(
         "INSERT INTO audit_log (ts, actor, action, entity, entity_id, detail) VALUES (?, ?, ?, ?, ?, ?)",
         rusqlite::params![
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0),
-            actor, action, entity, entity_id, detail,
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0),
+            actor,
+            action,
+            entity,
+            entity_id,
+            detail,
         ],
     );
 }

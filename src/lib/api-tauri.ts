@@ -1,8 +1,3 @@
-// src/lib/api-tauri.ts
-// ===========================================================================
-//  MESA CHEIA - Tauri IPC API bindings (synced 1:1 with commands.rs)
-// ===========================================================================
-
 import { invoke } from "@tauri-apps/api/core";
 import type {
   ApplyPenaltyInput,
@@ -20,12 +15,18 @@ import type {
   PriorityCriterion,
   PromoteToKnockoutInput,
   ReadinessReport,
+  RefereeClaimView,
+  RefereeContext,
+  RefereeRequestStatusResponse,
+  RefereeRequestView,
   RefereeSubmitInput,
   RegisterResultInput,
   RemoteInfo,
   SetScore,
   StageConfig,
   Table,
+  TablePinView,
+  TableRefereeClaimView,
   TeamView,
   TournamentPatch,
   TournamentView,
@@ -33,16 +34,16 @@ import type {
   UpdatePlan,
   UpdateTableInput,
 } from "./types";
+import { getAdminClientId } from "./auth";
 
 function normalizeSets(
-  sets?: SetScore[] | [number, number][] | null,
+  sets?: Array<SetScore | [number, number]> | null,
 ): SetScore[] | null {
   if (!sets || sets.length === 0) return null;
   return sets.map((s) => (Array.isArray(s) ? { a: s[0], b: s[1] } : s));
 }
 
 export const tauriApi: MesaApi = {
-  // Presets & Tournaments
   listPresets: () => invoke<Preset[]>("list_presets"),
 
   createTournament: (input: CreateTournamentInput) =>
@@ -82,7 +83,6 @@ export const tauriApi: MesaApi = {
       shuffleSeed: shuffleSeed ?? false,
     }),
 
-  // Multi-Stage Pipeline & Advancement
   setTournamentPipeline: (
     tournamentId: number,
     stages: StageConfig[],
@@ -109,7 +109,6 @@ export const tauriApi: MesaApi = {
   promoteToKnockoutCmd: (input: PromoteToKnockoutInput) =>
     invoke<number[]>("promote_to_knockout_cmd", { input }),
 
-  // Players & Draw Preferences
   addPlayer: (tournamentId: number, name: string) =>
     invoke<PlayerView>("add_player", { tournamentId, name }),
 
@@ -142,7 +141,6 @@ export const tauriApi: MesaApi = {
   ) =>
     invoke<void>("remove_player_preference", { playerId, prefType, targetId }),
 
-  // Teams & Penalties
   addTeam: (
     tournamentId: number,
     playerNames: string[],
@@ -201,7 +199,6 @@ export const tauriApi: MesaApi = {
   applyPenalty: (input: ApplyPenaltyInput) =>
     invoke<void>("apply_penalty", { input }),
 
-  // Matches
   listMatches: (tournamentId: number) =>
     invoke<MatchView[]>("list_matches", { tournamentId }),
 
@@ -239,7 +236,6 @@ export const tauriApi: MesaApi = {
   startMatch: (matchId: number) =>
     invoke<void>("start_match", { matchId }),
 
-  // Tables, Auto-Assign, Referee PINs & TV Dashboard
   createTable: (
     tidOrInput: number | CreateTableInput,
     input?: CreateTableInput,
@@ -260,6 +256,9 @@ export const tauriApi: MesaApi = {
   deleteTable: (tableId: number) =>
     invoke<void>("delete_table", { tableId }),
 
+  previewAutoAssign: (tournamentId: number) =>
+    invoke<AutoAssignReport>("preview_auto_assign", { tournamentId }),
+
   autoAssignNext: (tournamentId: number) =>
     invoke<AutoAssignReport>("auto_assign_next", { tournamentId }),
 
@@ -267,6 +266,35 @@ export const tauriApi: MesaApi = {
     invoke<string>("generate_referee_pin", {
       tableId,
       durationSecs: durationSecs ?? 3600,
+    }),
+
+  getTablePin: (tableId: number) =>
+    invoke<TablePinView | null>("get_table_pin", { tableId }),
+
+  getTableRefereeClaim: (tableId: number) =>
+    invoke<TableRefereeClaimView>("get_table_referee_claim", { tableId }),
+
+  releaseTableReferee: (tableId: number) =>
+    invoke<TableRefereeClaimView>("release_table_referee", { tableId }),
+
+  claimReferee: (pin: string, clientId: string) =>
+    invoke<RefereeClaimView>("claim_referee", { pin: pin.trim(), clientId }),
+
+  releaseReferee: (pin: string, clientId: string) =>
+    invoke<void>("release_referee", { pin: pin.trim(), clientId }),
+
+  getRefereeContext: (pin: string) =>
+    invoke<RefereeContext>("get_referee_context", { pin: pin.trim() }),
+
+  requestRefereeStart: (pin: string, clientId?: string) =>
+    invoke<RefereeRequestView>("request_referee_start", {
+      pin: pin.trim(),
+      clientId: clientId ?? null,
+    }),
+
+  requestRefereeResult: (input: RefereeSubmitInput) =>
+    invoke<RefereeRequestView>("request_referee_result", {
+      input: { ...input, pin: input.pin.trim(), sets: normalizeSets(input.sets) },
     }),
 
   submitRefereeResult: (
@@ -287,13 +315,45 @@ export const tauriApi: MesaApi = {
     return invoke<void>("submit_referee_result", { input });
   },
 
+  getRefereeRequestStatus: (pin: string) =>
+    invoke<RefereeRequestStatusResponse>("get_referee_request_status", {
+      pin: pin.trim(),
+    }),
+
+  listRefereeRequests: (clientId?: string) =>
+    invoke<RefereeRequestView[]>("list_referee_requests", {
+      clientId: clientId ?? getAdminClientId(),
+    }),
+
+  respondRefereeRequest: (
+    requestId: number,
+    action: "confirm" | "deny" | "ignore",
+    clientId?: string,
+    note?: string | null,
+  ) =>
+    invoke<RefereeRequestView>("respond_referee_request", {
+      requestId,
+      action,
+      clientId: clientId ?? getAdminClientId(),
+      note: note ?? null,
+    }),
+
+  heartbeatAdminPresence: (clientId?: string) =>
+    invoke<number>("heartbeat_admin_presence", {
+      clientId: clientId ?? getAdminClientId(),
+    }),
+
+  leaveAdminPresence: (clientId?: string) =>
+    invoke<void>("leave_admin_presence", {
+      clientId: clientId ?? getAdminClientId(),
+    }),
+
   tvDashboard: (tournamentId: number) =>
     invoke<TvDashboard>("tv_dashboard", { tournamentId }),
 
   getTvDashboard: (tournamentId: number) =>
     invoke<TvDashboard>("tv_dashboard", { tournamentId }),
 
-  // Exports, Backups & Audit Log
   exportTournamentCsv: (tournamentId: number) =>
     invoke<string>("export_tournament_csv", { tournamentId }),
 
@@ -305,7 +365,6 @@ export const tauriApi: MesaApi = {
   listAuditLog: (limit?: number) =>
     invoke<AuditEntry[]>("list_audit_log", { limit: limit ?? null }),
 
-  // Remote LAN Server & Admin Auth
   startRemoteServer: (port?: number) =>
     invoke<RemoteInfo>("start_remote_server", { port: port ?? null }),
 

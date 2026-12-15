@@ -4,20 +4,21 @@ import {
   Plus,
   ArrowRight,
   Trash2,
-  QrCode,
   ClipboardList,
   Search,
   Radio,
   Trophy,
   Users,
+  Smartphone,
 } from "lucide-react";
 import { api, isDesktop } from "../lib/api";
 import type { Preset, Tournament } from "../lib/types";
 import { toast } from "../lib/toast";
 import AppShell from "../components/AppShell";
+import { ConfirmModal } from "../components/ConfirmDialog";
 import { PRODUCT_NAME } from "../lib/branding";
-import { getMobileTournament } from "../lib/mobile";
 import { formatDate, modeMeta } from "../lib/domain";
+import { useAuth } from "../lib/auth";
 
 const STATUS_META: Record<string, { label: string; hue: string }> = {
   registration: { label: "Inscrições", hue: "var(--brass)" },
@@ -35,7 +36,11 @@ export default function Home() {
   const [modeFilter, setModeFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
   const [sort, setSort] = useState<SortKey>("recent");
+  const [pendingDelete, setPendingDelete] = useState<Tournament | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const navigate = useNavigate();
+  const { isAdmin } = useAuth();
+  const canManage = isDesktop || isAdmin;
 
   async function refresh() {
     try {
@@ -79,45 +84,25 @@ export default function Home() {
     return { running, registration, finished, total: tournaments.length };
   }, [tournaments]);
 
-  if (!isDesktop && getMobileTournament() === null) {
-    return (
-      <div className="min-h-screen felt-field grain relative flex items-center justify-center p-6">
-        <div className="surface-overlay rounded-2xl p-8 max-w-sm w-full text-center animate-rise relative z-10">
-          <div
-            className="w-14 h-14 rounded-xl flex items-center justify-center mx-auto mb-4"
-            style={{ background: "color-mix(in oklab, var(--wine) 16%, transparent)", color: "var(--wine)" }}
-          >
-            <QrCode size={26} />
-          </div>
-          <h1 className="text-xl font-black mb-1 tracking-tight">{PRODUCT_NAME}</h1>
-          <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-            Lê o código QR apresentado no computador principal para entrares diretamente
-            no torneio em curso.
-          </p>
-        </div>
-      </div>
-    );
-  }
-
   const open = (t: Tournament) =>
     navigate(t.status === "registration" ? `/registration/${t.id}` : `/tournament/${t.id}`);
 
-  async function onDelete(t: Tournament) {
-    if (
-      !window.confirm(
-        `Apagar "${t.name}" permanentemente?\n\nJogos, equipas e histórico serão removidos. Esta ação não pode ser desfeita.`
-      )
-    )
-      return;
+  async function confirmDelete() {
+    if (!pendingDelete) return;
+    const target = pendingDelete;
+    setDeleting(true);
     const snapshot = tournaments;
-    setTournaments((list) => list.filter((x) => x.id !== t.id));
+    setTournaments((list) => list.filter((x) => x.id !== target.id));
     try {
-      await api.deleteTournament(t.id);
+      await api.deleteTournament(target.id);
       toast.success("Torneio removido");
+      setPendingDelete(null);
       refresh();
     } catch (e) {
       setTournaments(snapshot);
       toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -153,7 +138,10 @@ export default function Home() {
                 <ArrowRight size={14} />
               </button>
             )}
-            {isDesktop && (
+            <button onClick={() => navigate("/referee")} className="btn h-10 px-4">
+              <Smartphone size={14} /> Árbitro
+            </button>
+            {canManage && (
               <>
                 <button onClick={() => navigate("/audit")} className="btn h-10 px-4">
                   <ClipboardList size={14} /> Auditoria
@@ -211,7 +199,7 @@ export default function Home() {
               ? "Cria a primeira sessão para inscrever equipas e sortear as mesas."
               : "Ajusta a pesquisa ou limpa os filtros."}
           </p>
-          {isDesktop && tournaments.length === 0 && (
+          {canManage && tournaments.length === 0 && (
             <button onClick={() => navigate("/new-tournament")} className="btn btn-solid">
               <Plus size={14} /> Criar primeiro torneio
             </button>
@@ -258,9 +246,9 @@ export default function Home() {
                   <button onClick={() => open(t)} className="btn h-8 px-2.5">
                     Abrir <ArrowRight size={13} />
                   </button>
-                  {isDesktop && (
+                  {canManage && (
                     <button
-                      onClick={() => onDelete(t)}
+                      onClick={() => setPendingDelete(t)}
                       className="w-8 h-8 rounded-md flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--clay)] hover:bg-[color-mix(in_oklab,var(--clay)_12%,transparent)] transition"
                       title="Apagar torneio"
                     >
@@ -272,6 +260,18 @@ export default function Home() {
             );
           })}
         </div>
+      )}
+
+      {pendingDelete && (
+        <ConfirmModal
+          title={`Apagar "${pendingDelete.name}"?`}
+          message="Jogos, equipas e histórico serão removidos permanentemente. Esta ação não pode ser desfeita."
+          confirmLabel="Apagar torneio"
+          tone="danger"
+          busy={deleting}
+          onConfirm={confirmDelete}
+          onCancel={() => setPendingDelete(null)}
+        />
       )}
     </AppShell>
   );

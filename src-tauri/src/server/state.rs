@@ -23,10 +23,13 @@ pub struct Session {
     pub expires_at: u64,
 }
 
+pub const ADMIN_PRESENCE_TTL_SECS: u64 = 35;
+
 pub struct ServerState {
     pub shutdown: broadcast::Sender<()>,
     pub events: broadcast::Sender<ServerEvent>,
     pub sessions: RwLock<HashMap<String, Session>>,
+    pub active_admins: RwLock<HashMap<String, u64>>,
 }
 
 impl ServerState {
@@ -37,6 +40,7 @@ impl ServerState {
             shutdown,
             events,
             sessions: RwLock::new(HashMap::new()),
+            active_admins: RwLock::new(HashMap::new()),
         })
     }
 
@@ -72,6 +76,32 @@ impl ServerState {
 
     pub async fn remove_session(&self, token: &str) {
         self.sessions.write().await.remove(token);
+    }
+
+    pub async fn touch_admin(&self, client_id: &str) {
+        let trimmed = client_id.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let t = now();
+        let mut map = self.active_admins.write().await;
+        map.retain(|_, ts| t.saturating_sub(*ts) < ADMIN_PRESENCE_TTL_SECS);
+        map.insert(trimmed.to_string(), t);
+    }
+
+    pub async fn remove_admin(&self, client_id: &str) {
+        let trimmed = client_id.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        self.active_admins.write().await.remove(trimmed);
+    }
+
+    pub async fn active_admin_ids(&self) -> Vec<String> {
+        let t = now();
+        let mut map = self.active_admins.write().await;
+        map.retain(|_, ts| t.saturating_sub(*ts) < ADMIN_PRESENCE_TTL_SECS);
+        map.keys().cloned().collect()
     }
 
     pub fn signal_shutdown(&self) {

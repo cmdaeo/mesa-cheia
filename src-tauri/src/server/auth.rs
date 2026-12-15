@@ -42,6 +42,15 @@ pub fn set_password(data_dir: &Path, password: &str) -> Result<(), String> {
     Ok(())
 }
 
+pub fn clear_password(data_dir: &Path) -> Result<(), String> {
+    let f = AuthFile {
+        admin_password_hash: String::new(),
+    };
+    let json = serde_json::to_string_pretty(&f).map_err(|e| e.to_string())?;
+    std::fs::write(auth_path(data_dir), json).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 pub fn verify_password(data_dir: &Path, password: &str) -> bool {
     let f = read_file(data_dir);
     if f.admin_password_hash.is_empty() {

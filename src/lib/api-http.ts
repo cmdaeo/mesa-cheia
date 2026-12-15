@@ -1,13 +1,9 @@
-// src/lib/api-http.ts
-// ===========================================================================
-//  MESA CHEIA - HTTP API bindings (synced 1:1 with server.rs & commands.rs)
-// ===========================================================================
-
 import type {
   ApplyPenaltyInput,
   AuditEntry,
   AutoAssignReport,
   CreateTableInput,
+  CreateTournamentInput,
   MatchView,
   MesaApi,
   PipelineView,
@@ -18,12 +14,18 @@ import type {
   PriorityCriterion,
   PromoteToKnockoutInput,
   ReadinessReport,
+  RefereeClaimView,
+  RefereeContext,
+  RefereeRequestStatusResponse,
+  RefereeRequestView,
   RefereeSubmitInput,
   RegisterResultInput,
   RemoteInfo,
   SetScore,
   StageConfig,
   Table,
+  TablePinView,
+  TableRefereeClaimView,
   TeamView,
   TournamentPatch,
   TournamentView,
@@ -31,12 +33,9 @@ import type {
   UpdatePlan,
   UpdateTableInput,
 } from "./types";
+import { getAdminClientId } from "./auth";
 
 export type { AuditEntry, RemoteInfo } from "./types";
-
-// ===========================================================================
-//  CORE HTTP HELPERS
-// ===========================================================================
 
 const KEY = "mesa_session";
 const getToken = () => localStorage.getItem(KEY);
@@ -60,6 +59,12 @@ async function raw(path: string, opts: RequestInit = {}): Promise<Response> {
 async function req<T>(path: string, opts: RequestInit = {}): Promise<T> {
   const r = await raw(path, opts);
   if (r.status === 204) return undefined as T;
+  const ct = (r.headers.get("content-type") ?? "").toLowerCase();
+  if (!ct.includes("json")) {
+    throw new Error(
+      "Resposta inválida do servidor (HTML em vez de JSON). Verifica se o servidor local está atualizado.",
+    );
+  }
   return r.json();
 }
 
@@ -87,19 +92,11 @@ function normalizeSets(
   return sets.map((s) => (Array.isArray(s) ? { a: s[0], b: s[1] } : s));
 }
 
-const hostOnly = (what: string) => () => {
-  throw new Error(`${what} só está disponível no computador principal.`);
-};
-
-// ===========================================================================
-//  HTTP API IMPLEMENTATION
-// ===========================================================================
-
 export const httpApi: MesaApi = {
-  // Presets & Tournaments
   listPresets: () => req<Preset[]>("/api/presets"),
 
-  createTournament: hostOnly("Criar torneios") as MesaApi["createTournament"],
+  createTournament: (input: CreateTournamentInput) =>
+    req<TournamentView>("/api/tournaments", post(input)),
 
   getTournament: (id: number) =>
     req<TournamentView>(`/api/tournaments/${id}`),
@@ -139,7 +136,6 @@ export const httpApi: MesaApi = {
       post({ shuffle_seed: shuffleSeed ?? false }),
     ),
 
-  // Multi-Stage Pipeline & Advancement
   setTournamentPipeline: (
     tournamentId: number,
     stages: StageConfig[],
@@ -171,7 +167,6 @@ export const httpApi: MesaApi = {
   promoteToKnockout: (input: PromoteToKnockoutInput) =>
     req<number[]>("/api/tournaments/promote_knockout", post(input)),
 
-  // Players & Draw Preferences
   addPlayer: (tournamentId: number, name: string) =>
     req<PlayerView>(`/api/tournaments/${tournamentId}/players`, post({ name })),
 
@@ -205,7 +200,7 @@ export const httpApi: MesaApi = {
 
   removePlayerPreference: (
     playerId: number,
-    prefType: PlayerPrefType,
+    prefType: PlayerPrefType | string,
     targetId: number,
   ) =>
     reqVoid(
@@ -216,7 +211,6 @@ export const httpApi: MesaApi = {
       }),
     ),
 
-  // Teams & Penalties
   addTeam: (
     tournamentId: number,
     playerNames: string[],
@@ -283,7 +277,6 @@ export const httpApi: MesaApi = {
   applyPenalty: (input: ApplyPenaltyInput) =>
     reqVoid("/api/penalties", post(input)),
 
-  // Matches
   listMatches: (tournamentId: number) =>
     req<MatchView[]>(`/api/tournaments/${tournamentId}/matches`),
 
@@ -330,7 +323,6 @@ export const httpApi: MesaApi = {
   startMatch: (matchId: number) =>
     reqVoid(`/api/matches/${matchId}/start`, post()),
 
-  // Tables, Auto-Assign, Referee PINs & TV Dashboard
   createTable: (
     tidOrInput: number | CreateTableInput,
     input?: Omit<CreateTableInput, "tournament_id">,
@@ -357,6 +349,9 @@ export const httpApi: MesaApi = {
   deleteTable: (tableId: number) =>
     reqVoid(`/api/tables/${tableId}`, del()),
 
+  previewAutoAssign: (tournamentId: number) =>
+    req<AutoAssignReport>(`/api/tournaments/${tournamentId}/auto_assign/preview`, post()),
+
   autoAssignNext: (tournamentId: number) =>
     req<AutoAssignReport>(`/api/tournaments/${tournamentId}/auto_assign`, post()),
 
@@ -365,6 +360,61 @@ export const httpApi: MesaApi = {
       `/api/tables/${tableId}/pin`,
       post({ duration_secs: durationSecs ?? 3600 }),
     ).then((r) => r.pin),
+
+  getTablePin: (tableId: number) =>
+    req<TablePinView | null>(`/api/tables/${tableId}/pin`),
+
+  getTableRefereeClaim: (tableId: number) =>
+    req<TableRefereeClaimView>(`/api/tables/${tableId}/referee_claim`),
+
+  releaseTableReferee: (tableId: number) =>
+    req<TableRefereeClaimView>(
+      `/api/tables/${tableId}/referee_release`,
+      post(),
+    ),
+
+  claimReferee: (pin: string, clientId: string) =>
+    req<RefereeClaimView>(
+      "/api/referee/claim",
+      post({ pin: pin.trim(), client_id: clientId }),
+    ),
+
+  releaseReferee: async (pin: string, clientId: string) => {
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    const t = getToken();
+    if (t) headers["X-Session"] = t;
+    const r = await fetch("/api/referee/release", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ pin: pin.trim(), client_id: clientId }),
+      credentials: "same-origin",
+      keepalive: true,
+    });
+    if (!r.ok) {
+      throw new Error((await r.text().catch(() => r.statusText)) || `${r.status}`);
+    }
+  },
+
+  getRefereeContext: (pin: string) =>
+    req<RefereeContext>(`/api/referee/context?pin=${encodeURIComponent(pin.trim())}`),
+
+  requestRefereeStart: (pin: string, clientId?: string) =>
+    req<RefereeRequestView>(
+      "/api/referee/request_start",
+      post({ pin: pin.trim(), client_id: clientId ?? null }),
+    ),
+
+  requestRefereeResult: (input: RefereeSubmitInput) =>
+    req<RefereeRequestView>(
+      "/api/referee/request_result",
+      post({
+        pin: input.pin.trim(),
+        score_a: input.score_a,
+        score_b: input.score_b,
+        sets: normalizeSets(input.sets),
+        client_id: input.client_id ?? null,
+      }),
+    ),
 
   submitRefereeResult: (
     pinOrInput: string | RefereeSubmitInput,
@@ -388,14 +438,56 @@ export const httpApi: MesaApi = {
         score_a: payload.score_a,
         score_b: payload.score_b,
         sets: normalizeSets(payload.sets),
+        client_id: payload.client_id ?? null,
       }),
+    );
+  },
+
+  getRefereeRequestStatus: (pin: string) =>
+    req<RefereeRequestStatusResponse>(
+      `/api/referee/request_status?pin=${encodeURIComponent(pin.trim())}`,
+    ),
+
+  listRefereeRequests: (clientId?: string) => {
+    const cid = clientId ?? getAdminClientId();
+    return req<RefereeRequestView[]>(
+      `/api/referee_requests?client_id=${encodeURIComponent(cid)}`,
+    );
+  },
+
+  respondRefereeRequest: (
+    requestId: number,
+    action: "confirm" | "deny" | "ignore",
+    clientId?: string,
+    note?: string | null,
+  ) => {
+    const cid = clientId ?? getAdminClientId();
+    return req<RefereeRequestView>(
+      `/api/referee_requests/${requestId}/respond`,
+      post({ action, client_id: cid, note: note ?? null }),
+    );
+  },
+
+  heartbeatAdminPresence: async (clientId?: string) => {
+    const cid = clientId ?? getAdminClientId();
+    const res = await req<{ ok: boolean; active_admins: number }>(
+      "/api/admin/presence",
+      post({ client_id: cid }),
+    );
+    return res.active_admins;
+  },
+
+  leaveAdminPresence: (clientId?: string) => {
+    const cid = clientId ?? getAdminClientId();
+    return reqVoid(
+      `/api/admin/presence?client_id=${encodeURIComponent(cid)}`,
+      del({ client_id: cid }),
     );
   },
 
   tvDashboard: (tournamentId: number) =>
     req<TvDashboard>(`/api/tv/${tournamentId}`),
 
-  // Exports, Backups & Audit Log
   exportTournamentCsv: async (tournamentId: number) =>
     (await raw(`/api/tournaments/${tournamentId}/export.csv`)).text(),
 
@@ -408,8 +500,7 @@ export const httpApi: MesaApi = {
   listAuditLog: (limit?: number) =>
     req<AuditEntry[]>(`/api/audit?limit=${limit ?? 100}`),
 
-  // Remote LAN Server & Admin Auth
-  startRemoteServer: hostOnly("Ligar o servidor") as MesaApi["startRemoteServer"],
+  startRemoteServer: async (): Promise<RemoteInfo> => httpApi.getRemoteInfo(),
 
   stopRemoteServer: async () => {},
 
@@ -426,12 +517,18 @@ export const httpApi: MesaApi = {
     };
   },
 
-  setAdminPassword: hostOnly("Alterar a password") as MesaApi["setAdminPassword"],
+  setAdminPassword: async (password: string): Promise<void> => {
+    const r = await req<{ ok: boolean; has_password: boolean; token?: string }>(
+      "/api/auth/password",
+      post({ password }),
+    );
+    if (!r.has_password) setToken(null);
+    else if (r.token) setToken(r.token);
+  },
 
   hasAdminPassword: async () =>
     (await req<{ has_password: boolean }>("/api/session/info")).has_password,
 
-  // HTTP-only Session Auth
   me: () => req<{ role: string }>("/api/auth/me"),
 
   sessionInfo: () =>

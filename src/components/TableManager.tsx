@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { Plus, Trash2, Tag, RefreshCw, Loader2, ChevronUp, ChevronDown } from "lucide-react";
 import { api } from "../lib/api";
-import type { TableConfig } from "../lib/types";
+import type { AutoAssignReport, TableConfig } from "../lib/types";
 import { toast } from "../lib/toast";
+import { ConfirmModal } from "./ConfirmDialog";
+import AutoAssignRecapModal from "./AutoAssignRecapModal";
 
 const TAG_PRESETS = [
   { id: "finals_only", label: "Apenas Finais", color: "var(--wine)" },
@@ -23,6 +25,8 @@ export default function TableManager({ tournamentId, onAutoAssign }: Props) {
   const [busy, setBusy] = useState<string | null>(null);
   const [newName, setNewName] = useState("");
   const [newTags, setNewTags] = useState<string[]>([]);
+  const [pendingDelete, setPendingDelete] = useState<TableConfig | null>(null);
+  const [autoAssignPreview, setAutoAssignPreview] = useState<AutoAssignReport | null>(null);
 
   const refresh = useCallback(async () => {
     try {
@@ -61,8 +65,10 @@ export default function TableManager({ tournamentId, onAutoAssign }: Props) {
     }
   }
 
-  async function deleteTable(id: number) {
-    if (!window.confirm("Apagar esta mesa? Os jogos atribuídos voltam a ficar sem mesa.")) return;
+  async function confirmDeleteTable() {
+    if (!pendingDelete) return;
+    const id = pendingDelete.id;
+    setPendingDelete(null);
     setBusy(`del-${id}`);
     try {
       await api.deleteTable(id);
@@ -112,30 +118,35 @@ export default function TableManager({ tournamentId, onAutoAssign }: Props) {
   async function handleAutoAssign() {
     setBusy("auto");
     try {
+      const preview = await api.previewAutoAssign(tournamentId);
+      setAutoAssignPreview(preview);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function confirmAutoAssign() {
+    setBusy("auto");
+    try {
       const result = await api.autoAssignNext(tournamentId);
-      const rawItems = Array.isArray(result)
-        ? result.map((pair) => ({ match_id: pair[0], table_id: pair[1], table_name: "" }))
-        : (result?.assigned ?? []);
-
-      const assigned = rawItems.map((item) => {
-        const raw = item as { id?: number; match_id?: number; table_id?: number; table_name?: string };
-        const matchId = raw.match_id ?? raw.id;
-        const tableId = raw.table_id;
-        const resolvedTableName =
-          raw.table_name?.trim() ||
-          (tableId !== undefined ? tables.find((t) => t.id === tableId)?.name : undefined) ||
-          (tableId !== undefined ? `Mesa #${tableId}` : "Mesa");
-        return { matchId, tableName: resolvedTableName };
-      });
-
+      const assigned = result?.assigned ?? [];
       if (assigned.length === 1) {
-        toast.success(`Jogo #${assigned[0].matchId} atribuído à mesa ${assigned[0].tableName}`);
+        toast.success(`Jogo #${assigned[0].match_id} atribuído à ${assigned[0].table_name}`);
       } else if (assigned.length > 1) {
-        const summary = assigned.map((a) => `#${a.matchId} → ${a.tableName}`).join(", ");
+        const summary = assigned.map((a) => `#${a.match_id} → ${a.table_name}`).join(", ");
         toast.success(`${assigned.length} jogos atribuídos (${summary})`);
       } else {
-        toast.info("Nenhum jogo disponível para atribuir (verifica restrições de descanso ou mesas livres)");
+        const skipReason = result?.skipped?.[0]?.reason;
+        toast.info(
+          skipReason
+            ? `Nenhum jogo atribuído: ${skipReason}`
+            : "Nenhum jogo disponível para atribuir"
+        );
       }
+      setAutoAssignPreview(null);
+      await refresh();
       onAutoAssign?.();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
@@ -234,7 +245,7 @@ export default function TableManager({ tournamentId, onAutoAssign }: Props) {
                   <span className="text-[10px] font-mono text-[var(--text-muted)]">#{t.display_order}</span>
                   <button
                     type="button"
-                    onClick={() => deleteTable(t.id)}
+                    onClick={() => setPendingDelete(t)}
                     disabled={busy === `del-${t.id}`}
                     aria-label={`Apagar ${t.name}`}
                     className="w-7 h-7 rounded grid place-items-center text-[var(--text-muted)] hover:text-[var(--clay)] hover:bg-[color-mix(in_oklab,var(--clay)_12%,transparent)] transition disabled:opacity-30"
@@ -268,6 +279,25 @@ export default function TableManager({ tournamentId, onAutoAssign }: Props) {
           </div>
         )}
       </div>
+
+      {pendingDelete && (
+        <ConfirmModal
+          title={`Apagar "${pendingDelete.name}"?`}
+          message="Os jogos atualmente atribuídos a esta mesa voltam a ficar sem mesa."
+          confirmLabel="Apagar mesa"
+          tone="danger"
+          onCancel={() => setPendingDelete(null)}
+          onConfirm={confirmDeleteTable}
+        />
+      )}
+      {autoAssignPreview && (
+        <AutoAssignRecapModal
+          tables={tables}
+          preview={autoAssignPreview}
+          onConfirm={confirmAutoAssign}
+          onCancel={() => setAutoAssignPreview(null)}
+        />
+      )}
     </div>
   );
 }
