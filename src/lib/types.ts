@@ -30,7 +30,7 @@ export type Victory = "wins" | "points" | "rounds";
 export type ResetLevel = "none" | "matches" | "full";
 
 /** Estado do torneio */
-export type TournamentStatus = "registration" | "running" | "finished";
+export type TournamentStatus = "registration" | "running" | "finished" | "aborted";
 
 /** Estado de uma partida */
 export type MatchStatus = "draft" | "pending" | "playing" | "finished";
@@ -85,7 +85,13 @@ export interface Scoring {
   mode: ScoreMode;
   /** Alvo do jogo: primeiro a chegar (race) ou total a dividir (split) */
   target: number;
+  /** Vantagem mínima de pontos (1 ou omitido = corrida normal; >= 2 = vantagem de N pontos) */
+  min_lead?: number | null;
+  /** Teto de morte súbita opcional em jogos com vantagem mínima */
+  point_cap?: number | null;
   allow_draws: boolean;
+  /** Permite ao administrador encerrar manualmente um empate (Soft Draw) */
+  allow_soft_draw?: boolean;
   win_points: number;
   draw_points: number;
   loss_points: number;
@@ -293,11 +299,11 @@ export type Match = MatchView;
 
 export interface RegisterResultInput {
   match_id: number;
-  result_type?: "manual" | "wo_a" | "wo_b" | "forfeit_a" | "forfeit_b" | (string & {});
+  result_type?: "manual" | "soft_draw" | "wo_a" | "wo_b" | "forfeit_a" | "forfeit_b" | (string & {});
   winner?: string | null;
   score_a?: number | null;
   score_b?: number | null;
-  sets?: SetScore[] | null;
+  sets?: (SetScore | [number, number])[] | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -428,7 +434,7 @@ export interface RefereeSubmitInput {
   pin: string;
   score_a: number;
   score_b: number;
-  sets?: SetScore[] | null;
+  sets?: (SetScore | [number, number])[] | null;
 }
 
 export interface AutoAssignItem {
@@ -698,7 +704,10 @@ export function getTournamentConfig(t: Partial<TournamentView> | null): Tourname
     unit: "team",
     mode: "free",
     target: 120,
+    min_lead: null,
+    point_cap: null,
     allow_draws: mode === "league",
+    allow_soft_draw: false,
     win_points: closed ? 3 : 1,
     draw_points: closed ? 1 : 0,
     loss_points: 0,

@@ -214,6 +214,25 @@ pub struct SetScore {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StandingRow {
+    pub rank: u32,
+    pub id: i64,
+    pub name: String,
+    pub display_name: String,
+    pub played: u32,
+    pub wins: u32,
+    pub draws: u32,
+    pub losses: u32,
+    pub points_for: u32,
+    pub points_against: u32,
+    pub point_diff: i64,
+    pub match_points: u32,
+    pub penalty_points: i32,
+    pub points: i64,
+    pub withdrawn: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MatchView {
     pub id: i64,
     pub tournament_id: i64,
@@ -1202,6 +1221,7 @@ fn reset_tournament_tx(
 ) -> Result<(), DbError> {
     tx.execute("DELETE FROM matches WHERE tournament_id = ?1", params![id])?;
     tx.execute("DELETE FROM partnerships WHERE tournament_id = ?1", params![id])?;
+    tx.execute("DELETE FROM penalties WHERE tournament_id = ?1", params![id])?;
     if presets::is_individual(mode) {
         tx.execute("DELETE FROM teams WHERE tournament_id = ?1", params![id])?;
     } else {
@@ -1821,25 +1841,52 @@ pub fn apply_penalty_impl(
     conn: &mut Connection,
     input: ApplyPenaltyInput,
 ) -> Result<(), DbError> {
+    let ts = now_secs()?;
     let tx = conn.transaction()?;
     match input.target_type.as_str() {
         "team" => {
-            let affected = tx.execute(
-                "UPDATE teams SET penalty_points = penalty_points + ?1 WHERE id = ?2 AND tournament_id = ?3",
-                params![input.points, input.target_id, input.tournament_id],
+            let exists: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM teams WHERE id = ?1 AND tournament_id = ?2)",
+                params![input.target_id, input.tournament_id],
+                |r| r.get(0),
             )?;
-            if affected == 0 {
+            if !exists {
                 return Err(DbError::NotFound);
             }
+            tx.execute(
+                "INSERT INTO penalties (tournament_id, target_type, target_id, points, reason, created_at)
+                 VALUES (?1, 'team', ?2, ?3, ?4, ?5)",
+                params![input.tournament_id, input.target_id, input.points, input.reason, ts],
+            )?;
+            tx.execute(
+                "UPDATE teams SET penalty_points = COALESCE(
+                    (SELECT SUM(points) FROM penalties WHERE tournament_id = ?1 AND target_type = 'team' AND target_id = ?2),
+                    0
+                 ) WHERE id = ?2 AND tournament_id = ?1",
+                params![input.tournament_id, input.target_id],
+            )?;
         }
         "player" => {
-            let affected = tx.execute(
-                "UPDATE players SET penalty_points = penalty_points + ?1 WHERE id = ?2 AND tournament_id = ?3",
-                params![input.points, input.target_id, input.tournament_id],
+            let exists: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM players WHERE id = ?1 AND tournament_id = ?2)",
+                params![input.target_id, input.tournament_id],
+                |r| r.get(0),
             )?;
-            if affected == 0 {
+            if !exists {
                 return Err(DbError::NotFound);
             }
+            tx.execute(
+                "INSERT INTO penalties (tournament_id, target_type, target_id, points, reason, created_at)
+                 VALUES (?1, 'player', ?2, ?3, ?4, ?5)",
+                params![input.tournament_id, input.target_id, input.points, input.reason, ts],
+            )?;
+            tx.execute(
+                "UPDATE players SET penalty_points = COALESCE(
+                    (SELECT SUM(points) FROM penalties WHERE tournament_id = ?1 AND target_type = 'player' AND target_id = ?2),
+                    0
+                 ) WHERE id = ?2 AND tournament_id = ?1",
+                params![input.tournament_id, input.target_id],
+            )?;
         }
         other => {
             return Err(DbError::Validation(format!(
@@ -3063,53 +3110,166 @@ pub fn register_result_impl(
         0
     };
 
-    let (score_a, score_b, sets_json): (u32, u32, Option<String>) = match input.result_type.as_str() {
-        "wo_a" | "forfeit_b" => {
-            if team_b_id <= 0 {
-                return Err(DbError::Validation("Falta o adversário para registar falta de comparência.".into()));
+    enum MatchOutcome {
+        TeamA,
+        TeamB,
+        Draw,
+    }
+
+    let (score_a, score_b, sets_json, outcome): (u32, u32, Option<String>, MatchOutcome) =
+        match input.result_type.as_str() {
+            "wo_a" | "forfeit_b" => {
+                if team_b_id <= 0 {
+                    return Err(DbError::Validation(
+                        "Falta o adversário para registar falta de comparência.".into(),
+                    ));
+                }
+                let win_sc = if scoring.mode == crate::scoring::ScoreMode::Free {
+                    input.score_a.unwrap_or(1)
+                } else {
+                    scoring.target
+                };
+                (win_sc, 0, None, MatchOutcome::TeamA)
             }
-            let win_sc = if scoring.mode == crate::scoring::ScoreMode::Free {
-                1
-            } else {
-                scoring.target
-            };
-            (win_sc, 0, None)
-        }
-        "wo_b" | "forfeit_a" => {
-            if team_b_id <= 0 {
-                return Err(DbError::Validation("Falta o adversário para registar falta de comparência.".into()));
+            "wo_b" | "forfeit_a" => {
+                if team_b_id <= 0 {
+                    return Err(DbError::Validation(
+                        "Falta o adversário para registar falta de comparência.".into(),
+                    ));
+                }
+                let win_sc = if scoring.mode == crate::scoring::ScoreMode::Free {
+                    input.score_b.unwrap_or(1)
+                } else {
+                    scoring.target
+                };
+                (0, win_sc, None, MatchOutcome::TeamB)
             }
-            let win_sc = if scoring.mode == crate::scoring::ScoreMode::Free {
-                1
-            } else {
-                scoring.target
-            };
-            (0, win_sc, None)
-        }
-        _ => {
-            if team_b_id <= 0 {
-                return Err(DbError::Validation("Jogo sem adversário definido.".into()));
-            }
-            if let Some(ref sets) = input.sets {
-                if !sets.is_empty() {
-                    let mut sets_a = 0u32;
-                    let mut sets_b = 0u32;
-                    for s in sets {
-                        if s.a > s.b {
-                            sets_a += 1;
-                        } else if s.b > s.a {
-                            sets_b += 1;
-                        } else {
-                            return Err(DbError::Validation("Um set não pode terminar empatado.".into()));
-                        }
-                    }
-                    if sets_a == sets_b && !scoring.allow_draws {
+            "forfeit" => {
+                if team_b_id <= 0 {
+                    return Err(DbError::Validation(
+                        "Falta o adversário para registar falta de comparência.".into(),
+                    ));
+                }
+                let win_sc = if scoring.mode == crate::scoring::ScoreMode::Free {
+                    input.score_a.or(input.score_b).unwrap_or(1)
+                } else {
+                    scoring.target
+                };
+                match input.winner.as_deref() {
+                    Some("a") => (win_sc, 0, None, MatchOutcome::TeamA),
+                    Some("b") => (0, win_sc, None, MatchOutcome::TeamB),
+                    _ => {
                         return Err(DbError::Validation(
-                            "O total de sets ganhos não pode ficar empatado.".into(),
+                            "Indica o vencedor da falta de comparência.".into(),
                         ));
                     }
-                    let j = serde_json::to_string(sets).ok();
-                    (sets_a, sets_b, j)
+                }
+            }
+            "soft_draw" => {
+                if team_b_id <= 0 {
+                    return Err(DbError::Validation("Jogo sem adversário definido.".into()));
+                }
+                if meta.mode == "knockout" || stage == "knockout" {
+                    return Err(DbError::Validation(
+                        "Soft Draw não é permitido em jogos a eliminar.".into(),
+                    ));
+                }
+                if let Some(ref sets) = input.sets {
+                    if !sets.is_empty() {
+                        let mut sets_a = 0u32;
+                        let mut sets_b = 0u32;
+                        for s in sets {
+                            if s.a > s.b {
+                                sets_a += 1;
+                            } else if s.b > s.a {
+                                sets_b += 1;
+                            }
+                        }
+                        if sets_a != sets_b {
+                            return Err(DbError::Validation(
+                                "Para fechar como Soft Draw, o total de sets tem de estar empatado."
+                                    .into(),
+                            ));
+                        }
+                        let j = serde_json::to_string(sets).ok();
+                        (sets_a, sets_b, j, MatchOutcome::Draw)
+                    } else {
+                        let ra = input.score_a.unwrap_or(0);
+                        let rb = input.score_b.unwrap_or(ra);
+                        if ra != rb {
+                            return Err(DbError::Validation(
+                                "Para fechar como Soft Draw, as pontuações têm de estar empatadas."
+                                    .into(),
+                            ));
+                        }
+                        let sa = scoring.total(ra, size_a);
+                        let sb = scoring.total(rb, size_b);
+                        (sa, sb, None, MatchOutcome::Draw)
+                    }
+                } else {
+                    let ra = input.score_a.unwrap_or(0);
+                    let rb = input.score_b.unwrap_or(ra);
+                    if ra != rb {
+                        return Err(DbError::Validation(
+                            "Para fechar como Soft Draw, as pontuações têm de estar empatadas."
+                                .into(),
+                        ));
+                    }
+                    let sa = scoring.total(ra, size_a);
+                    let sb = scoring.total(rb, size_b);
+                    (sa, sb, None, MatchOutcome::Draw)
+                }
+            }
+            _ => {
+                if team_b_id <= 0 {
+                    return Err(DbError::Validation("Jogo sem adversário definido.".into()));
+                }
+                if let Some(ref sets) = input.sets {
+                    if !sets.is_empty() {
+                        let mut sets_a = 0u32;
+                        let mut sets_b = 0u32;
+                        for s in sets {
+                            if s.a > s.b {
+                                sets_a += 1;
+                            } else if s.b > s.a {
+                                sets_b += 1;
+                            } else {
+                                return Err(DbError::Validation(
+                                    "Um set não pode terminar empatado.".into(),
+                                ));
+                            }
+                        }
+                        if sets_a == sets_b && !scoring.allow_draws {
+                            return Err(DbError::Validation(
+                                "O total de sets ganhos não pode ficar empatado.".into(),
+                            ));
+                        }
+                        let j = serde_json::to_string(sets).ok();
+                        let out = if sets_a > sets_b {
+                            MatchOutcome::TeamA
+                        } else if sets_b > sets_a {
+                            MatchOutcome::TeamB
+                        } else {
+                            MatchOutcome::Draw
+                        };
+                        (sets_a, sets_b, j, out)
+                    } else {
+                        let ra = input.score_a.ok_or_else(|| {
+                            DbError::Validation("Indica a pontuação da equipa A.".into())
+                        })?;
+                        let rb = input.score_b.ok_or_else(|| {
+                            DbError::Validation("Indica a pontuação da equipa B.".into())
+                        })?;
+                        let (sa, sb) = scoring.resolve(ra, rb, size_a, size_b, &meta.mode)?;
+                        let out = if sa > sb {
+                            MatchOutcome::TeamA
+                        } else if sb > sa {
+                            MatchOutcome::TeamB
+                        } else {
+                            MatchOutcome::Draw
+                        };
+                        (sa, sb, None, out)
+                    }
                 } else {
                     let ra = input.score_a.ok_or_else(|| {
                         DbError::Validation("Indica a pontuação da equipa A.".into())
@@ -3118,20 +3278,17 @@ pub fn register_result_impl(
                         DbError::Validation("Indica a pontuação da equipa B.".into())
                     })?;
                     let (sa, sb) = scoring.resolve(ra, rb, size_a, size_b, &meta.mode)?;
-                    (sa, sb, None)
+                    let out = if sa > sb {
+                        MatchOutcome::TeamA
+                    } else if sb > sa {
+                        MatchOutcome::TeamB
+                    } else {
+                        MatchOutcome::Draw
+                    };
+                    (sa, sb, None, out)
                 }
-            } else {
-                let ra = input
-                    .score_a
-                    .ok_or_else(|| DbError::Validation("Indica a pontuação da equipa A.".into()))?;
-                let rb = input
-                    .score_b
-                    .ok_or_else(|| DbError::Validation("Indica a pontuação da equipa B.".into()))?;
-                let (sa, sb) = scoring.resolve(ra, rb, size_a, size_b, &meta.mode)?;
-                (sa, sb, None)
             }
-        }
-    };
+        };
 
     let tx = conn.transaction()?;
     let ts = now_secs()?;
@@ -3150,19 +3307,31 @@ pub fn register_result_impl(
         ],
     )?;
 
-    if score_a > score_b {
-        apply_team_stat_delta(&tx, team_a_id, 1, 0, 0, score_a as i64, score_b as i64)?;
-        apply_team_stat_delta(&tx, team_b_id, 0, 1, 0, score_b as i64, score_a as i64)?;
-    } else if score_b > score_a {
-        apply_team_stat_delta(&tx, team_a_id, 0, 1, 0, score_a as i64, score_b as i64)?;
-        apply_team_stat_delta(&tx, team_b_id, 1, 0, 0, score_b as i64, score_a as i64)?;
-    } else {
-        apply_team_stat_delta(&tx, team_a_id, 0, 0, 1, score_a as i64, score_b as i64)?;
-        apply_team_stat_delta(&tx, team_b_id, 0, 0, 1, score_b as i64, score_a as i64)?;
+    match outcome {
+        MatchOutcome::TeamA => {
+            apply_team_stat_delta(&tx, team_a_id, 1, 0, 0, score_a as i64, score_b as i64)?;
+            apply_team_stat_delta(&tx, team_b_id, 0, 1, 0, score_b as i64, score_a as i64)?;
+        }
+        MatchOutcome::TeamB => {
+            apply_team_stat_delta(&tx, team_a_id, 0, 1, 0, score_a as i64, score_b as i64)?;
+            apply_team_stat_delta(&tx, team_b_id, 1, 0, 0, score_b as i64, score_a as i64)?;
+        }
+        MatchOutcome::Draw => {
+            apply_team_stat_delta(&tx, team_a_id, 0, 0, 1, score_a as i64, score_b as i64)?;
+            apply_team_stat_delta(&tx, team_b_id, 0, 0, 1, score_b as i64, score_a as i64)?;
+        }
     }
 
     if meta.mode == "knockout" || stage == "knockout" {
-        let winner_tid = if score_a > score_b { team_a_id } else { team_b_id };
+        let winner_tid = match outcome {
+            MatchOutcome::TeamA => team_a_id,
+            MatchOutcome::TeamB => team_b_id,
+            MatchOutcome::Draw => {
+                return Err(DbError::Validation(
+                    "Jogos a eliminar não podem terminar empatados.".into(),
+                ));
+            }
+        };
         propagate_bracket_winner(&tx, tid, input.match_id, winner_tid)?;
     }
 
@@ -3257,15 +3426,31 @@ pub fn revert_result_impl(conn: &mut Connection, match_id: i64) -> Result<(), Db
         }
     }
 
-    if sa > sb {
-        apply_team_stat_delta(&tx, team_a_id, -1, 0, 0, -(sa as i64), -(sb as i64))?;
-        apply_team_stat_delta(&tx, team_b_id, 0, -1, 0, -(sb as i64), -(sa as i64))?;
-    } else if sb > sa {
-        apply_team_stat_delta(&tx, team_a_id, 0, -1, 0, -(sa as i64), -(sb as i64))?;
-        apply_team_stat_delta(&tx, team_b_id, -1, 0, 0, -(sb as i64), -(sa as i64))?;
-    } else {
-        apply_team_stat_delta(&tx, team_a_id, 0, 0, -1, -(sa as i64), -(sb as i64))?;
-        apply_team_stat_delta(&tx, team_b_id, 0, 0, -1, -(sb as i64), -(sa as i64))?;
+    match result_type.as_deref() {
+        Some("wo_a") | Some("forfeit_b") => {
+            apply_team_stat_delta(&tx, team_a_id, -1, 0, 0, -(sa as i64), -(sb as i64))?;
+            apply_team_stat_delta(&tx, team_b_id, 0, -1, 0, -(sb as i64), -(sa as i64))?;
+        }
+        Some("wo_b") | Some("forfeit_a") => {
+            apply_team_stat_delta(&tx, team_a_id, 0, -1, 0, -(sa as i64), -(sb as i64))?;
+            apply_team_stat_delta(&tx, team_b_id, -1, 0, 0, -(sb as i64), -(sa as i64))?;
+        }
+        Some("soft_draw") => {
+            apply_team_stat_delta(&tx, team_a_id, 0, 0, -1, -(sa as i64), -(sb as i64))?;
+            apply_team_stat_delta(&tx, team_b_id, 0, 0, -1, -(sb as i64), -(sa as i64))?;
+        }
+        _ if sa > sb => {
+            apply_team_stat_delta(&tx, team_a_id, -1, 0, 0, -(sa as i64), -(sb as i64))?;
+            apply_team_stat_delta(&tx, team_b_id, 0, -1, 0, -(sb as i64), -(sa as i64))?;
+        }
+        _ if sb > sa => {
+            apply_team_stat_delta(&tx, team_a_id, 0, -1, 0, -(sa as i64), -(sb as i64))?;
+            apply_team_stat_delta(&tx, team_b_id, -1, 0, 0, -(sb as i64), -(sa as i64))?;
+        }
+        _ => {
+            apply_team_stat_delta(&tx, team_a_id, 0, 0, -1, -(sa as i64), -(sb as i64))?;
+            apply_team_stat_delta(&tx, team_b_id, 0, 0, -1, -(sb as i64), -(sa as i64))?;
+        }
     }
 
     tx.execute(
@@ -3713,6 +3898,115 @@ pub fn submit_referee_result_impl(
     )
 }
 
+fn load_penalty_sums(
+    conn: &Connection,
+    tournament_id: i64,
+) -> Result<HashMap<(String, i64), i32>, DbError> {
+    let mut map = HashMap::new();
+    let mut s = conn.prepare(
+        "SELECT target_type, target_id, COALESCE(SUM(points), 0)
+         FROM penalties WHERE tournament_id = ?1
+         GROUP BY target_type, target_id",
+    )?;
+    let rows = s.query_map(params![tournament_id], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i32>(2)?))
+    })?;
+    for row in rows {
+        let (target_type, target_id, total) = row?;
+        map.insert((target_type, target_id), total);
+    }
+    Ok(map)
+}
+
+pub fn get_standings_impl(
+    conn: &Connection,
+    tournament_id: i64,
+) -> Result<Vec<StandingRow>, DbError> {
+    let meta = load_tournament_meta(conn, tournament_id)?;
+    let ctx = build_team_tiebreak_ctx(conn, tournament_id)?;
+    let penalty_map = load_penalty_sums(conn, tournament_id)?;
+
+    let mut rows: Vec<StandingRow> = if presets::is_individual(&meta.mode) {
+        list_players_impl(conn, tournament_id)?
+            .into_iter()
+            .map(|p| {
+                let pen = penalty_map
+                    .get(&("player".to_string(), p.id))
+                    .copied()
+                    .unwrap_or(p.penalty_points);
+                let match_points = meta.scoring.points(p.wins, p.draws, p.losses);
+                StandingRow {
+                    rank: 0,
+                    id: p.id,
+                    name: p.name.clone(),
+                    display_name: p.name,
+                    played: p.wins + p.draws + p.losses,
+                    wins: p.wins,
+                    draws: p.draws,
+                    losses: p.losses,
+                    points_for: p.points_for,
+                    points_against: p.points_against,
+                    point_diff: p.points_for as i64 - p.points_against as i64,
+                    match_points,
+                    penalty_points: pen,
+                    points: match_points as i64 + pen as i64,
+                    withdrawn: p.withdrawn,
+                }
+            })
+            .collect()
+    } else {
+        list_teams_impl(conn, tournament_id)?
+            .into_iter()
+            .filter(|t| t.round_formed.is_none())
+            .map(|t| {
+                let pen = penalty_map
+                    .get(&("team".to_string(), t.id))
+                    .copied()
+                    .unwrap_or(t.penalty_points);
+                let match_points = meta.scoring.points(t.wins, t.draws, t.losses);
+                let label = t.name.unwrap_or_else(|| t.display_name.clone());
+                StandingRow {
+                    rank: 0,
+                    id: t.id,
+                    name: label,
+                    display_name: t.display_name,
+                    played: t.wins + t.draws + t.losses,
+                    wins: t.wins,
+                    draws: t.draws,
+                    losses: t.losses,
+                    points_for: t.points_for,
+                    points_against: t.points_against,
+                    point_diff: t.points_for as i64 - t.points_against as i64,
+                    match_points,
+                    penalty_points: pen,
+                    points: match_points as i64 + pen as i64,
+                    withdrawn: t.withdrawn,
+                }
+            })
+            .collect()
+    };
+
+    let (mut active, mut withdrawn): (Vec<_>, Vec<_>) =
+        rows.drain(..).partition(|r| !r.withdrawn);
+    sort_by_tiebreakers_with_ctx(&mut active, &meta.tiebreakers, &ctx, |r| {
+        (
+            r.id,
+            r.wins,
+            r.draws,
+            r.losses,
+            r.points_for,
+            r.points_against,
+            r.penalty_points,
+        )
+    });
+    active.extend(withdrawn.drain(..));
+
+    for (idx, row) in active.iter_mut().enumerate() {
+        row.rank = (idx + 1) as u32;
+    }
+    Ok(active)
+}
+
 pub fn tv_dashboard_impl(conn: &Connection, tournament_id: i64) -> Result<TvDashboard, DbError> {
     let meta = load_tournament_meta(conn, tournament_id)?;
     let now_ts = now_secs()?;
@@ -3752,64 +4046,20 @@ pub fn tv_dashboard_impl(conn: &Connection, tournament_id: i64) -> Result<TvDash
         }
     }
 
-    let ctx = build_team_tiebreak_ctx(conn, tournament_id)?;
-    let mut standings: Vec<TvStandingRow> = if presets::is_individual(&meta.mode) {
-        let mut players = list_players_impl(conn, tournament_id)?;
-        sort_by_tiebreakers_with_ctx(&mut players, &meta.tiebreakers, &ctx, |p| {
-            (
-                p.id,
-                p.wins,
-                p.draws,
-                p.losses,
-                p.points_for,
-                p.points_against,
-                p.penalty_points,
-            )
-        });
-        players
-            .into_iter()
-            .filter(|p| !p.withdrawn)
-            .enumerate()
-            .map(|(i, p)| TvStandingRow {
-                rank: (i + 1) as u32,
-                name: p.name,
-                points: p.points,
-                wins: p.wins,
-                draws: p.draws,
-                losses: p.losses,
-                rank_delta: 0,
-            })
-            .collect()
-    } else {
-        let mut teams: Vec<TeamView> = list_teams_impl(conn, tournament_id)?
-            .into_iter()
-            .filter(|t| t.round_formed.is_none() && !t.withdrawn)
-            .collect();
-        sort_by_tiebreakers_with_ctx(&mut teams, &meta.tiebreakers, &ctx, |t| {
-            (
-                t.id,
-                t.wins,
-                t.draws,
-                t.losses,
-                t.points_for,
-                t.points_against,
-                t.penalty_points,
-            )
-        });
-        teams
-            .into_iter()
-            .enumerate()
-            .map(|(i, t)| TvStandingRow {
-                rank: (i + 1) as u32,
-                name: t.display_name,
-                points: t.points,
-                wins: t.wins,
-                draws: t.draws,
-                losses: t.losses,
-                rank_delta: 0,
-            })
-            .collect()
-    };
+    let mut standings: Vec<TvStandingRow> = get_standings_impl(conn, tournament_id)?
+        .into_iter()
+        .filter(|r| !r.withdrawn)
+        .enumerate()
+        .map(|(i, r)| TvStandingRow {
+            rank: (i + 1) as u32,
+            name: r.display_name,
+            points: r.points.max(0) as u32,
+            wins: r.wins,
+            draws: r.draws,
+            losses: r.losses,
+            rank_delta: 0,
+        })
+        .collect();
     standings.truncate(16);
 
     let tables = list_tables_impl(conn, tournament_id)?;
@@ -4291,6 +4541,12 @@ pub fn submit_referee_result(
 pub fn tv_dashboard(db: State<AppDb>, tournament_id: i64) -> Result<TvDashboard, DbError> {
     let conn = db.conn.lock().map_err(|_| DbError::LockPoisoned)?;
     tv_dashboard_impl(&conn, tournament_id)
+}
+
+#[tauri::command]
+pub fn get_standings(db: State<AppDb>, tournament_id: i64) -> Result<Vec<StandingRow>, DbError> {
+    let conn = db.conn.lock().map_err(|_| DbError::LockPoisoned)?;
+    get_standings_impl(&conn, tournament_id)
 }
 
 #[tauri::command]

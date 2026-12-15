@@ -113,8 +113,26 @@ export default function TableManager({ tournamentId, onAutoAssign }: Props) {
     setBusy("auto");
     try {
       const result = await api.autoAssignNext(tournamentId);
-      if (result) {
-        toast.success(`Jogo #${result[0]} atribuído à mesa #${result[1]}`);
+      const rawItems = Array.isArray(result)
+        ? result.map((pair) => ({ match_id: pair[0], table_id: pair[1], table_name: "" }))
+        : (result?.assigned ?? []);
+
+      const assigned = rawItems.map((item) => {
+        const raw = item as { id?: number; match_id?: number; table_id?: number; table_name?: string };
+        const matchId = raw.match_id ?? raw.id;
+        const tableId = raw.table_id;
+        const resolvedTableName =
+          raw.table_name?.trim() ||
+          (tableId !== undefined ? tables.find((t) => t.id === tableId)?.name : undefined) ||
+          (tableId !== undefined ? `Mesa #${tableId}` : "Mesa");
+        return { matchId, tableName: resolvedTableName };
+      });
+
+      if (assigned.length === 1) {
+        toast.success(`Jogo #${assigned[0].matchId} atribuído à mesa ${assigned[0].tableName}`);
+      } else if (assigned.length > 1) {
+        const summary = assigned.map((a) => `#${a.matchId} → ${a.tableName}`).join(", ");
+        toast.success(`${assigned.length} jogos atribuídos (${summary})`);
       } else {
         toast.info("Nenhum jogo disponível para atribuir (verifica restrições de descanso ou mesas livres)");
       }

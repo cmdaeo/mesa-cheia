@@ -148,12 +148,23 @@ impl AppDb {
                 FOREIGN KEY(stage_id) REFERENCES tournament_stages(id) ON DELETE CASCADE,
                 FOREIGN KEY(player_id) REFERENCES players(id) ON DELETE CASCADE
             );
+            CREATE TABLE IF NOT EXISTS penalties (
+                id INTEGER PRIMARY KEY,
+                tournament_id INTEGER NOT NULL,
+                target_type TEXT NOT NULL,
+                target_id INTEGER NOT NULL,
+                points INTEGER NOT NULL,
+                reason TEXT,
+                created_at INTEGER NOT NULL,
+                FOREIGN KEY(tournament_id) REFERENCES tournaments(id) ON DELETE CASCADE
+            );
             CREATE TABLE IF NOT EXISTS audit_log (
                 id INTEGER PRIMARY KEY, ts INTEGER NOT NULL, actor TEXT NOT NULL,
                 action TEXT NOT NULL, entity TEXT NOT NULL, entity_id INTEGER, detail TEXT
             );
 
             -- Indexes
+            CREATE INDEX IF NOT EXISTS idx_penalties_tournament ON penalties(tournament_id, target_type, target_id);
             CREATE INDEX IF NOT EXISTS idx_matches ON matches(tournament_id, round, status);
             CREATE INDEX IF NOT EXISTS idx_matches_table ON matches(table_id, status);
             CREATE INDEX IF NOT EXISTS idx_matches_stage_id ON matches(stage_id, status);
@@ -195,6 +206,28 @@ impl AppDb {
         let _ = tx.execute(
             "UPDATE matches SET bracket_position = table_no
              WHERE bracket_position IS NULL AND tournament_id IN (SELECT id FROM tournaments WHERE mode = 'knockout')", []);
+        let _ = tx.execute(
+            "INSERT INTO penalties (tournament_id, target_type, target_id, points, reason, created_at)
+             SELECT tournament_id, 'team', id, penalty_points, 'legacy_migration', strftime('%s','now')
+             FROM teams
+             WHERE penalty_points != 0
+               AND NOT EXISTS (
+                   SELECT 1 FROM penalties p
+                   WHERE p.tournament_id = teams.tournament_id AND p.target_type = 'team' AND p.target_id = teams.id
+               )",
+            [],
+        );
+        let _ = tx.execute(
+            "INSERT INTO penalties (tournament_id, target_type, target_id, points, reason, created_at)
+             SELECT tournament_id, 'player', id, penalty_points, 'legacy_migration', strftime('%s','now')
+             FROM players
+             WHERE penalty_points != 0
+               AND NOT EXISTS (
+                   SELECT 1 FROM penalties p
+                   WHERE p.tournament_id = players.tournament_id AND p.target_type = 'player' AND p.target_id = players.id
+               )",
+            [],
+        );
 
         // Phase 4: Backfill legacy table_no into named tables
         let tournaments: Vec<i64> = {

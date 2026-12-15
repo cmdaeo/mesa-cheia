@@ -241,25 +241,50 @@ function Card({
   onScore: (m: Match) => void;
 }) {
   const [table, setTable] = useState("");
+  const [showTableInput, setShowTableInput] = useState(false);
   const ready = isReady(m);
   const bye = isBye(m);
   const w = outcome(m);
-  const canAssign = isAdmin && m.status === "draft" && ready;
-  const canStart = isAdmin && m.status === "pending";
+  const hasTable = (m.table_id !== null && m.table_id > 0) || m.table_no > 0;
+  const canAssign = isAdmin && ready && (m.status === "draft" || (m.status === "pending" && !hasTable));
+  const canStart = isAdmin && m.status === "pending" && ready;
   const canScore = isAdmin && m.status === "playing" && ready;
   const canRevert = isAdmin && m.status === "finished" && !bye;
   const parsedTable = parseInt(table, 10);
+  const isWoResult =
+    m.result_type === "forfeit" ||
+    m.result_type === "forfeit_a" ||
+    m.result_type === "forfeit_b" ||
+    m.result_type === "wo_a" ||
+    m.result_type === "wo_b";
 
   return (
     <div className={`bracket-card ${m.status === "playing" ? "is-live" : ""} ${!ready ? "is-void" : ""}`}>
       <div className="flex justify-between items-center gap-2 px-2.5 py-1.5 border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[9px] font-mono uppercase tracking-widest">
-        <span className="font-bold flex items-center gap-1">
-          <Table2 size={10} />
-          {m.table_no > 0 ? `Mesa ${String(m.table_no).padStart(2, "0")}` : "Sem mesa"}
+        <span className="font-bold flex items-center gap-1 truncate">
+          <Table2 size={10} className="shrink-0" />
+          <span className="truncate">
+            {m.table_name
+              ? m.table_name
+              : m.table_no > 0
+              ? `Mesa ${String(m.table_no).padStart(2, "0")}`
+              : "Sem mesa"}
+          </span>
         </span>
-        <div className="flex items-center gap-1.5">
-          {m.result_type === "forfeit" && (
-            <span className="px-1 rounded text-[8px] font-bold" style={{ background: "color-mix(in oklab, var(--clay) 18%, transparent)", color: "var(--clay)" }}>
+        <div className="flex items-center gap-1.5 shrink-0">
+          {m.result_type === "soft_draw" && (
+            <span
+              className="px-1 rounded text-[8px] font-bold"
+              style={{ background: "color-mix(in oklab, var(--azure) 18%, transparent)", color: "var(--azure)" }}
+            >
+              Soft Draw
+            </span>
+          )}
+          {isWoResult && (
+            <span
+              className="px-1 rounded text-[8px] font-bold"
+              style={{ background: "color-mix(in oklab, var(--clay) 18%, transparent)", color: "var(--clay)" }}
+            >
               W.O.
             </span>
           )}
@@ -309,7 +334,7 @@ function Card({
         </div>
       )}
 
-      {canAssign && (
+      {canAssign && m.status === "draft" && (
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -336,13 +361,52 @@ function Card({
       )}
 
       {canStart && (
-        <div className="p-2 border-t border-[var(--border-subtle)] flex gap-1.5">
-          <button type="button" onClick={() => onUnassign(m.id)} className="btn h-8 px-2.5" title="Retirar mesa" aria-label="Retirar mesa">
-            <Undo2 size={12} />
-          </button>
-          <button type="button" onClick={() => onStart(m.id)} className="btn btn-go flex-1 h-8">
-            <Play size={12} /> Iniciar
-          </button>
+        <div className="p-2 border-t border-[var(--border-subtle)] space-y-1.5">
+          <div className="flex gap-1.5">
+            {hasTable ? (
+              <button type="button" onClick={() => onUnassign(m.id)} className="btn h-8 px-2.5" title="Retirar mesa" aria-label="Retirar mesa">
+                <Undo2 size={12} />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setShowTableInput((v) => !v)}
+                className="btn h-8 px-2.5 text-xs"
+                title="Atribuir mesa"
+              >
+                <Table2 size={12} /> Mesa
+              </button>
+            )}
+            <button type="button" onClick={() => onStart(m.id)} className="btn btn-go flex-1 h-8">
+              <Play size={12} /> Iniciar
+            </button>
+          </div>
+          {canAssign && showTableInput && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (Number.isInteger(parsedTable) && parsedTable > 0) {
+                  onAssign(m.id, parsedTable);
+                  setTable("");
+                  setShowTableInput(false);
+                }
+              }}
+              className="flex gap-1.5"
+            >
+              <input
+                type="number"
+                min={1}
+                step={1}
+                placeholder="Nº"
+                value={table}
+                onChange={(e) => setTable(e.target.value)}
+                className="w-16 h-7 px-2 text-xs font-mono rounded border border-[var(--border-strong)] bg-[var(--bg-canvas)] focus:outline-none"
+              />
+              <button type="submit" disabled={!Number.isInteger(parsedTable) || parsedTable <= 0} className="btn btn-wine flex-1 h-7 text-xs">
+                Atribuir
+              </button>
+            </form>
+          )}
         </div>
       )}
 

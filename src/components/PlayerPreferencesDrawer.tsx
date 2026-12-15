@@ -12,16 +12,18 @@ interface LocalPref {
 }
 
 interface Props {
+  tournamentId?: number;
   players: Player[];
   onClose: () => void;
   onUpdated: () => void;
 }
 
-export default function PlayerPreferencesDrawer({ players, onClose, onUpdated }: Props) {
+export default function PlayerPreferencesDrawer({ tournamentId, players, onClose, onUpdated }: Props) {
   const [selected, setSelected] = useState<number | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [prefsByPlayer, setPrefsByPlayer] = useState<Record<number, LocalPref[]>>({});
   const [targetSelect, setTargetSelect] = useState<Record<string, number>>({});
+  const resolvedTournamentId = tournamentId ?? players[0]?.tournament_id;
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
@@ -30,6 +32,30 @@ export default function PlayerPreferencesDrawer({ players, onClose, onUpdated }:
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [onClose]);
+
+  useEffect(() => {
+    if (!resolvedTournamentId) return;
+    let cancelled = false;
+    api
+      .listPlayerPreferences(resolvedTournamentId)
+      .then((list) => {
+        if (cancelled) return;
+        const grouped: Record<number, LocalPref[]> = {};
+        for (const item of list) {
+          (grouped[item.player_id] ??= []).push({
+            pref_type: item.pref_type,
+            target_id: item.target_id,
+          });
+        }
+        setPrefsByPlayer(grouped);
+      })
+      .catch(() => {
+        /* ignora falha silenciosa de hidratação */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [resolvedTournamentId]);
 
   const playerMap = useMemo(() => new Map(players.map((p) => [p.id, p])), [players]);
 

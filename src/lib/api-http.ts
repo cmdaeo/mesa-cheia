@@ -80,6 +80,13 @@ const del = (body?: unknown): RequestInit =>
     ? { method: "DELETE", body: JSON.stringify(body) }
     : { method: "DELETE" };
 
+function normalizeSets(
+  sets?: (SetScore | [number, number])[] | null,
+): SetScore[] | null {
+  if (!sets || sets.length === 0) return null;
+  return sets.map((s) => (Array.isArray(s) ? { a: s[0], b: s[1] } : s));
+}
+
 const hostOnly = (what: string) => () => {
   throw new Error(`${what} só está disponível no computador principal.`);
 };
@@ -286,7 +293,7 @@ export const httpApi: MesaApi = {
     scoreA?: number | null,
     scoreB?: number | null,
     winner?: string | null,
-    sets?: SetScore[] | null,
+    sets?: (SetScore | [number, number])[] | null,
   ) => {
     const payload: RegisterResultInput =
       typeof matchIdOrInput === "object"
@@ -306,7 +313,7 @@ export const httpApi: MesaApi = {
         score_a: payload.score_a ?? null,
         score_b: payload.score_b ?? null,
         winner: payload.winner ?? null,
-        sets: payload.sets ?? null,
+        sets: normalizeSets(payload.sets),
       }),
     );
   },
@@ -363,7 +370,7 @@ export const httpApi: MesaApi = {
     pinOrInput: string | RefereeSubmitInput,
     scoreA?: number,
     scoreB?: number,
-    sets?: SetScore[] | null,
+    sets?: (SetScore | [number, number])[] | null,
   ) => {
     const payload: RefereeSubmitInput =
       typeof pinOrInput === "object"
@@ -374,7 +381,15 @@ export const httpApi: MesaApi = {
             score_b: scoreB!,
             sets: sets ?? null,
           };
-    return reqVoid("/api/referee/submit", post(payload));
+    return reqVoid(
+      "/api/referee/submit",
+      post({
+        pin: payload.pin,
+        score_a: payload.score_a,
+        score_b: payload.score_b,
+        sets: normalizeSets(payload.sets),
+      }),
+    );
   },
 
   tvDashboard: (tournamentId: number) =>

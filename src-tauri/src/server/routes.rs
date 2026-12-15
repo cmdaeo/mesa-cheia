@@ -91,6 +91,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/tournaments", get(api_tournaments))
         .route("/api/tournaments/:id", get(api_tournament))
         .route("/api/tournaments/:id/matches", get(api_matches))
+        .route("/api/tournaments/:id/standings", get(api_standings))
         .route("/api/tournaments/:id/teams", get(api_teams).post(api_add_team))
         .route("/api/tournaments/:id/players", get(api_players).post(api_add_player))
         .route("/api/tournaments/:id/preferences", get(api_list_player_prefs))
@@ -219,6 +220,13 @@ async fn api_matches(
     AxumPath(id): AxumPath<i64>,
 ) -> Result<Json<serde_json::Value>, Response> {
     let res = db_blocking(s.db.clone(), move |c| cmd::list_matches_impl(c, id)).await?;
+    ok(res)
+}
+async fn api_standings(
+    State(s): State<AppState>,
+    AxumPath(id): AxumPath<i64>,
+) -> Result<Json<serde_json::Value>, Response> {
+    let res = db_blocking(s.db.clone(), move |c| cmd::get_standings_impl(c, id)).await?;
     ok(res)
 }
 async fn api_teams(

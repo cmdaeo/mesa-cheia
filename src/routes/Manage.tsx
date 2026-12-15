@@ -3,7 +3,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import {
   Settings2, Users, ShieldAlert, Search, Plus, Trash2, Pencil, X, Check,
   ClipboardPaste, Minus, Save, RotateCcw, AlertTriangle, Undo2, Sparkles,
-  ArrowLeft, ArrowRight, Zap, Loader2, Target, Layers, UserPlus, UserX,
+  ArrowLeft, ArrowRight, Zap, Loader2, Target, Layers, UserPlus, UserX, HeartHandshake,
 } from "lucide-react";
 import { api } from "../lib/api";
 import {
@@ -26,6 +26,7 @@ import FormatSimulator from "../components/FormatSimulator";
 import ScoringPanel from "../components/ScoringPanel";
 import TableManager from "../components/TableManager";
 import PipelineBuilder from "../components/PipelineBuilder";
+import PlayerPreferencesDrawer from "../components/PlayerPreferencesDrawer";
 import { toast } from "../lib/toast";
 import { useAuth } from "../lib/auth";
 
@@ -67,10 +68,11 @@ export default function Manage() {
   const [players, setPlayers] = useState<Player[]>([]);
   const [matches, setMatches] = useState<Match[]>([]);
   const [pipeline, setPipeline] = useState<StageConfig[]>([]);
-  const [priorityRules] = useState<PriorityCriterion[]>([
+  const [priorityRules, setPriorityRules] = useState<PriorityCriterion[]>([
     { type: "by_stage_importance" },
     { type: "by_round_descending" },
   ]);
+  const [prefsOpen, setPrefsOpen] = useState(false);
   const [missing, setMissing] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -129,7 +131,14 @@ export default function Manage() {
   useEffect(() => {
     if (!Number.isFinite(tid) || tid <= 0) { setMissing(true); setLoading(false); return; }
     refresh();
-    api.getTournamentPipeline(tid).then((p) => setPipeline(p.stages)).catch(() => setPipeline([]));
+    api
+      .getTournamentPipeline(tid)
+      .then((p) => {
+        setPipeline(p.stages);
+        const rules = (p as { priority_rules?: PriorityCriterion[] }).priority_rules;
+        if (rules && rules.length > 0) setPriorityRules(rules);
+      })
+      .catch(() => setPipeline([]));
   }, [tid, refresh]);
 
   useEffect(() => {
@@ -464,7 +473,7 @@ export default function Manage() {
   return (
     <AppShell wide
       title={t ? `Gestão · ${t.name}` : "Gestão"}
-      subtitle={t ? `${liveMeta.label} · ${rulerLabel(liveScoring)} · ${teams.length} equipa(s)` : "…"}
+      subtitle={t ? `${liveMeta.label} · ${rulerLabel(liveScoring)} · ${teams.filter(x => !x.withdrawn).length} equipa(s) ativa(s)` : "…"}
       showBack backTo={`/tournament/${tid}`}
       actions={
         <div className="flex items-center gap-1.5">
@@ -539,7 +548,9 @@ export default function Manage() {
                     const b = sizeBounds(m);
                     setSize((s) => Math.min(b.max, Math.max(b.min, s)));
                     setScoring((s) => normalizeScoring({
-                      ...s, allow_draws: m === "knockout" ? false : s.allow_draws,
+                      ...s,
+                      allow_draws: m === "knockout" ? false : s.allow_draws,
+                      allow_soft_draw: m === "knockout" ? false : s.allow_soft_draw,
                     }, m));
                     setForecast(isIndividual(m) ? Math.max(8, players.length) : Math.max(2, teams.length));
                   }}
@@ -719,6 +730,11 @@ export default function Manage() {
                     <option value="named">Com nome</option>
                   </select>
                 )}
+                {players.length > 0 && (
+                  <button type="button" onClick={() => setPrefsOpen(true)} className="btn h-8 px-2.5" title="Preferências de emparelhamento">
+                    <HeartHandshake size={13} /> Preferências
+                  </button>
+                )}
                 {!formIndividual && visibleTeams.length > 0 && (
                   <button onClick={() => setSelected((s) => s.size === visibleTeams.length ? new Set() : new Set(visibleTeams.map((x) => x.id)))}
                     className="btn h-8 px-2.5">
@@ -736,75 +752,91 @@ export default function Manage() {
                 </div>
               )}
 
-              {formIndividual || teams.length === 0 ? (
+                            {formIndividual || teams.length === 0 ? (
                 visiblePlayers.length === 0 ? (
                   <Empty text={formIndividual ? "Ninguém inscrito ainda." : "Sem equipas. Inscreve acima ou muda o formato para sorteio."} />
                 ) : (
                   <div className="divide-y divide-[var(--border-subtle)]">
-                    {visiblePlayers.map((p, i) => (
-                      <div key={p.id} className="flex items-center gap-3 px-4 py-2.5 text-sm hover:bg-[var(--bg-subtle)]/50 transition">
-                        <span className="w-7 text-xs font-mono text-[var(--text-muted)]">#{String(i + 1).padStart(2, "0")}</span>
-                        <span className="font-semibold flex-1 truncate">{p.name}</span>
-                        {formIndividual && (
-                          <span className="font-mono text-[11px] text-[var(--text-muted)] shrink-0">{p.wins}V · {p.draws}E · {p.losses}D</span>
-                        )}
-                        <button onClick={() => removeSolo(p)} disabled={!isAdmin || busy}
-                          className="w-8 h-8 rounded-md grid place-items-center text-[var(--text-muted)] hover:text-[var(--clay)] hover:bg-[color-mix(in_oklab,var(--clay)_12%,transparent)] transition disabled:opacity-30"
-                          title="Remover"><Trash2 size={14} /></button>
-                      </div>
-                    ))}
+                    {visiblePlayers.map((p, i) => {
+                      const isWithdrawn = p.withdrawn;
+                      return (
+                        <div key={p.id} className="flex items-center gap-3 px-4 py-2.5 text-sm hover:bg-[var(--bg-subtle)]/50 transition"
+                          style={isWithdrawn ? { opacity: 0.45 } : undefined}>
+                          <span className="w-7 text-xs font-mono text-[var(--text-muted)]">#{String(i + 1).padStart(2, "0")}</span>
+                          <span className="font-semibold flex-1 truncate flex items-center gap-2">
+                            {p.name}
+                            {isWithdrawn && <span className="chip" style={{ color: "var(--clay)" }}>Retirada</span>}
+                          </span>
+                          {formIndividual && (
+                            <span className="font-mono text-[11px] text-[var(--text-muted)] shrink-0">{p.wins}V · {p.draws}E · {p.losses}D</span>
+                          )}
+                          <button onClick={() => removeSolo(p)} disabled={!isAdmin || busy || isWithdrawn}
+                            className="w-8 h-8 rounded-md grid place-items-center text-[var(--text-muted)] hover:text-[var(--clay)] hover:bg-[color-mix(in_oklab,var(--clay)_12%,transparent)] transition disabled:opacity-30"
+                            title={isWithdrawn ? "Já retirada" : "Remover"}><Trash2 size={14} /></button>
+                        </div>
+                      );
+                    })}
                   </div>
                 )
               ) : visibleTeams.length === 0 ? (
                 <Empty text="Nada corresponde ao filtro." />
               ) : (
                 <div className="divide-y divide-[var(--border-subtle)]">
-                  {visibleTeams.map((x, i) => (
-                    <div key={x.id} className="flex items-start gap-3 px-4 py-3 hover:bg-[var(--bg-subtle)]/50 transition">
-                      <input type="checkbox" checked={selected.has(x.id)}
-                        onChange={() => setSelected((s) => { const n = new Set(s); if (n.has(x.id)) n.delete(x.id); else n.add(x.id); return n; })}
-                        className="mt-1.5 w-4 h-4 accent-[var(--wine)] shrink-0" aria-label="Selecionar" />
-                      <span className="w-7 text-xs font-mono text-[var(--text-muted)] pt-1 shrink-0">#{String(i + 1).padStart(2, "0")}</span>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2 flex-wrap mb-1">
-                          <span className="text-sm font-bold truncate">{teamLabel(x)}</span>
-                          {x.members.length !== liveSize && <span className="chip" style={{ color: "var(--brass)" }}>{x.members.length}/{liveSize}</span>}
-                          {gamesPlayed(x) > 0 && (
-                            <span className="chip" style={{ color: "var(--felt)" }}>{x.wins}V {x.draws}E {x.losses}D</span>
-                          )}
+                  {visibleTeams.map((x, i) => {
+                    const isWithdrawn = x.withdrawn;
+                    return (
+                      <div key={x.id} className="flex items-start gap-3 px-4 py-3 hover:bg-[var(--bg-subtle)]/50 transition"
+                        style={isWithdrawn ? { opacity: 0.45 } : undefined}>
+                        <input type="checkbox" checked={selected.has(x.id)}
+                          onChange={() => setSelected((s) => { const n = new Set(s); if (n.has(x.id)) n.delete(x.id); else n.add(x.id); return n; })}
+                          className="mt-1.5 w-4 h-4 accent-[var(--wine)] shrink-0" aria-label="Selecionar" />
+                        <span className="w-7 text-xs font-mono text-[var(--text-muted)] pt-1 shrink-0">#{String(i + 1).padStart(2, "0")}</span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2 flex-wrap mb-1">
+                            <span className="text-sm font-bold truncate">{teamLabel(x)}</span>
+                            {isWithdrawn && (
+                              <span className="chip" style={{ color: "var(--clay)" }}>Retirada</span>
+                            )}
+                            {!isWithdrawn && x.members.length !== liveSize && (
+                              <span className="chip" style={{ color: "var(--brass)" }}>{x.members.length}/{liveSize}</span>
+                            )}
+                            {gamesPlayed(x) > 0 && (
+                              <span className="chip" style={{ color: "var(--felt)" }}>{x.wins}V {x.draws}E {x.losses}D</span>
+                            )}
+                          </div>
+                          <div className="flex flex-wrap gap-1">
+                            {x.members.map((m) => (
+                              <span key={m.player_id} className="px-2 py-0.5 rounded text-[11px] font-medium surface-subtle flex items-center gap-1">
+                                {m.name}
+                                {isAdmin && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleSubstitute(x.id, m.player_id, m.name)}
+                                    disabled={busy}
+                                    className="opacity-40 hover:opacity-100 transition disabled:opacity-20"
+                                    title="Substituir jogador"
+                                  >
+                                    <UserPlus size={9} />
+                                  </button>
+                                )}
+                              </span>
+                            ))}
+                          </div>
                         </div>
-                        <div className="flex flex-wrap gap-1">
-                          {x.members.map((m) => (
-                            <span key={m.player_id} className="px-2 py-0.5 rounded text-[11px] font-medium surface-subtle flex items-center gap-1">
-                              {m.name}
-                              {isAdmin && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleSubstitute(x.id, m.player_id, m.name)}
-                                  disabled={busy}
-                                  className="opacity-40 hover:opacity-100 transition disabled:opacity-20"
-                                  title="Substituir jogador"
-                                >
-                                  <UserPlus size={9} />
-                                </button>
-                              )}
-                            </span>
-                          ))}
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button onClick={() => setDrawer(x)} disabled={!isAdmin}
+                            className="w-8 h-8 rounded-md grid place-items-center text-[var(--text-muted)] hover:text-[var(--azure)] hover:bg-[color-mix(in_oklab,var(--azure)_12%,transparent)] transition disabled:opacity-30"
+                            title="Editar"><Pencil size={14} /></button>
+                          <button onClick={() => handleWithdraw(x.id)} disabled={!isAdmin || busy || isWithdrawn}
+                            className="w-8 h-8 rounded-md grid place-items-center text-[var(--text-muted)] hover:text-[var(--brass)] hover:bg-[color-mix(in_oklab,var(--brass)_12%,transparent)] transition disabled:opacity-30"
+                            title={isWithdrawn ? "Já retirada" : "Retirar equipa (mantém histórico)"}><UserX size={14} /></button>
+                          <button onClick={() => removeTeam(x)} disabled={!isAdmin || busy}
+                            className="w-8 h-8 rounded-md grid place-items-center text-[var(--text-muted)] hover:text-[var(--clay)] hover:bg-[color-mix(in_oklab,var(--clay)_12%,transparent)] transition disabled:opacity-30"
+                            title="Remover"><Trash2 size={14} /></button>
                         </div>
                       </div>
-                      <div className="flex items-center gap-1 shrink-0">
-                        <button onClick={() => setDrawer(x)} disabled={!isAdmin}
-                          className="w-8 h-8 rounded-md grid place-items-center text-[var(--text-muted)] hover:text-[var(--azure)] hover:bg-[color-mix(in_oklab,var(--azure)_12%,transparent)] transition disabled:opacity-30"
-                          title="Editar"><Pencil size={14} /></button>
-                        <button onClick={() => handleWithdraw(x.id)} disabled={!isAdmin || busy}
-                          className="w-8 h-8 rounded-md grid place-items-center text-[var(--text-muted)] hover:text-[var(--brass)] hover:bg-[color-mix(in_oklab,var(--brass)_12%,transparent)] transition disabled:opacity-30"
-                          title="Retirar equipa (mantém histórico)"><UserX size={14} /></button>
-                        <button onClick={() => removeTeam(x)} disabled={!isAdmin || busy}
-                          className="w-8 h-8 rounded-md grid place-items-center text-[var(--text-muted)] hover:text-[var(--clay)] hover:bg-[color-mix(in_oklab,var(--clay)_12%,transparent)] transition disabled:opacity-30"
-                          title="Remover"><Trash2 size={14} /></button>
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
 
@@ -854,7 +886,14 @@ export default function Manage() {
                 stages={pipeline}
                 priorityRules={priorityRules}
                 onUpdated={() => {
-                  api.getTournamentPipeline(tid).then((p) => setPipeline(p.stages)).catch(() => {});
+                  api
+                    .getTournamentPipeline(tid)
+                    .then((p) => {
+                      setPipeline(p.stages);
+                      const rules = (p as { priority_rules?: PriorityCriterion[] }).priority_rules;
+                      if (rules && rules.length > 0) setPriorityRules(rules);
+                    })
+                    .catch(() => {});
                   refresh();
                 }}
               />
@@ -1003,6 +1042,15 @@ export default function Manage() {
             await api.updateTeam(drawer.id, n, names);
             toast.success("Equipa atualizada"); setDrawer(null); await refresh();
           }} />
+      )}
+
+      {prefsOpen && (
+        <PlayerPreferencesDrawer
+          tournamentId={tid}
+          players={players}
+          onClose={() => setPrefsOpen(false)}
+          onUpdated={refresh}
+        />
       )}
 
       {confirm && (

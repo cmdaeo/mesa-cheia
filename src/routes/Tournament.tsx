@@ -53,6 +53,9 @@ export default function Tournament() {
   const [rules, setRules] = useState(false);
   const [pinTable, setPinTable] = useState<TableConfig | null>(null);
   const [showPenalty, setShowPenalty] = useState(false);
+  
+  // GAP 1 FIX: State for table picker modal before starting match
+  const [pendingStartMatch, setPendingStartMatch] = useState<Match | null>(null);
 
   const mode = t?.mode ?? "fixed_pairs";
   const meta = modeMeta(mode);
@@ -175,7 +178,8 @@ export default function Tournament() {
       if (!q) return true;
       return teamLabel(byId.get(m.team_a_id), m.team_a_id).toLowerCase().includes(q)
         || teamLabel(byId.get(m.team_b_id ?? 0), m.team_b_id).toLowerCase().includes(q)
-        || String(m.table_no).includes(q);
+        || String(m.table_no).includes(q)
+        || (m.table_name ?? "").toLowerCase().includes(q);
     });
   }, [currentMatches, filter, query, byId]);
 
@@ -188,7 +192,7 @@ export default function Tournament() {
       const el = e.target as HTMLElement | null;
       if (el && ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName)) return;
       if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && canNext) { e.preventDefault(); nextRound(); }
-      if (e.key === "Escape") { setScoring(null); setDrawer(null); setPinTable(null); setShowPenalty(false); }
+      if (e.key === "Escape") { setScoring(null); setDrawer(null); setPinTable(null); setShowPenalty(false); setPendingStartMatch(null); }
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -201,24 +205,64 @@ export default function Tournament() {
   }
   const assign = (mid: number, n: number) => guard(() => api.assignTable(mid, n));
   const unassign = (mid: number) => guard(() => api.unassignTable(mid));
-  const startMatch = (mid: number) => guard(() => api.startMatch(mid));
+  
+  // GAP 1 FIX: Intercept startMatch to prompt for table if needed
+  const startMatch = async (m: Match) => {
+    if (tables.length > 0 && !m.table_id && m.table_no <= 0) {
+      setPendingStartMatch(m);
+      return;
+    }
+    await guard(() => api.startMatch(m.id), "Partida iniciada");
+  };
+
   const nextRound = () => guard(() => api.nextRound(tid), "Nova ronda gerada");
   const revert = async (mid: number) => {
     if (!window.confirm("Reverter este resultado? A classificação é recalculada.")) return;
     await guard(() => api.revertResult(mid), "Resultado revertido");
   };
-  async function submitScore(a: number, b: number) {
+  async function submitScore(a: number, b: number, resultType = "manual", sets?: [number, number][]) {
     if (!scoring) return;
     const mid = scoring.id;
     setScoring(null);
-    await guard(() => api.registerResult(mid, "manual", a, b), "Resultado registado");
+    const okLabel =
+      resultType === "forfeit"
+        ? "Forfeit / W.O. registado"
+        : resultType === "soft_draw"
+        ? "Soft Draw registado"
+        : "Resultado registado";
+    await guard(() => api.registerResult(mid, resultType, a, b, undefined, sets), okLabel);
   }
 
   async function handleAutoAssign() {
     try {
       const r = await api.autoAssignNext(tid);
-      if (r) toast.success(`Jogo #${r[0]} → Mesa #${r[1]}`);
-      else toast.info("Nenhum jogo disponível para auto-atribuir");
+      const rawItems = !r
+        ? []
+        : Array.isArray(r)
+        ? typeof r[0] === "number"
+          ? [{ match_id: r[0] as number, table_id: r[1] as number, table_name: "" }]
+          : (r as [number, number][]).map((pair) => ({ match_id: pair[0], table_id: pair[1], table_name: "" }))
+        : ((r as { assigned?: Array<{ id?: number; match_id?: number; table_id?: number; table_name?: string }> }).assigned ?? []);
+
+      const assigned = rawItems.map((item) => {
+        const matchId = item.match_id ?? item.id;
+        const tableId = item.table_id;
+        const resolvedTableName =
+          item.table_name?.trim() ||
+          (tableId !== undefined ? tables.find((tb) => tb.id === tableId)?.name : undefined) ||
+          (tableId !== undefined ? `Mesa #${tableId}` : "Mesa");
+        return { matchId, tableName: resolvedTableName };
+      });
+
+      if (assigned.length === 1) {
+        toast.success(`Jogo #${assigned[0].matchId} → ${assigned[0].tableName}`);
+      } else if (assigned.length > 1) {
+        toast.success(
+          `${assigned.length} jogos atribuídos (${assigned.map((a) => `#${a.matchId} → ${a.tableName}`).join(", ")})`
+        );
+      } else {
+        toast.info("Nenhum jogo disponível para auto-atribuir");
+      }
       await refresh();
     } catch (e) {
       toast.error(errText(e));
@@ -430,7 +474,10 @@ export default function Tournament() {
             </div>
           ) : view === "bracket" ? (
             <BracketView matches={matches} teams={teams} mode={mode} isAdmin={isAdmin}
-              onAssign={assign} onUnassign={unassign} onStart={startMatch} onRevert={revert} onScore={setScoring} />
+              onAssign={assign} onUnassign={unassign} onStart={(mid) => {
+                const m = matches.find(x => x.id === mid);
+                if (m) startMatch(m);
+              }} onRevert={revert} onScore={setScoring} />
           ) : (
             <div className="space-y-2.5">
               <div className="text-[11px] font-mono uppercase tracking-wider text-[var(--text-secondary)] font-bold px-1">
@@ -445,7 +492,7 @@ export default function Tournament() {
                   showTarget={raceTarget} target={s.target_wins} progress={progress}
                   selected={sel.has(m.id)}
                   onToggle={() => setSel((v) => { const n = new Set(v); if (n.has(m.id)) n.delete(m.id); else n.add(m.id); return n; })}
-                  onAssign={assign} onUnassign={unassign} onStart={startMatch} onRevert={revert} onScore={setScoring}
+                  onAssign={assign} onUnassign={unassign} onStart={() => startMatch(m)} onRevert={revert} onScore={setScoring}
                   onPin={setPinTable} />
               ))}
             </div>
@@ -471,7 +518,14 @@ export default function Tournament() {
                             <span className={`truncate flex-1 ${w === "a" ? "font-bold" : "text-[var(--text-secondary)]"}`}>
                               {teamLabel(byId.get(m.team_a_id), m.team_a_id)}
                             </span>
-                            <span className="font-mono tabular-nums shrink-0 font-bold">{m.score_a ?? "-"} : {m.score_b ?? "-"}</span>
+                            <div className="shrink-0 text-center">
+                              <span className="font-mono tabular-nums font-bold">{m.score_a ?? "-"} : {m.score_b ?? "-"}</span>
+                              {m.sets && m.sets.length > 0 && (
+                                <div className="text-[9px] font-mono text-[var(--text-muted)] tabular-nums">
+                                  ({m.sets.map((st) => `${st.a}-${st.b}`).join(", ")})
+                                </div>
+                              )}
+                            </div>
                             <span className={`truncate flex-1 text-right ${w === "b" ? "font-bold" : "text-[var(--text-secondary)]"}`}>
                               {isBye(m) ? "Isento" : teamLabel(byId.get(m.team_b_id ?? 0), m.team_b_id)}
                             </span>
@@ -554,7 +608,7 @@ export default function Tournament() {
               <button onClick={() => setScoring(null)} className="w-7 h-7 rounded grid place-items-center hover:bg-[var(--bg-hover)]"><X size={16} /></button>
             </div>
             <div className="text-[10px] font-mono uppercase tracking-wider text-[var(--text-muted)] mb-3">
-              {scoring.table_no > 0 ? `Mesa ${scoring.table_no}` : "Sem mesa"} ·{" "}
+              {scoring.table_name ? scoring.table_name : scoring.table_no > 0 ? `Mesa ${scoring.table_no}` : "Sem mesa"} ·{" "}
               {bracket ? roundName(scoring.round, rounds.length) : `Ronda ${scoring.round}`}
             </div>
             <ScoreEditor
@@ -562,7 +616,50 @@ export default function Tournament() {
               teamBName={teamLabel(byId.get(scoring.team_b_id ?? 0), scoring.team_b_id)}
               sizeA={byId.get(scoring.team_a_id)?.members.length ?? 1}
               sizeB={byId.get(scoring.team_b_id ?? 0)?.members.length ?? 1}
-              scoring={s} mode={mode} onSubmit={submitScore} />
+              scoring={s}
+              mode={mode}
+              isAdmin={isAdmin}
+              onSubmit={submitScore}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* GAP 1 FIX: Table Picker Modal for "Começar partida" */}
+      {pendingStartMatch && (
+        <div className="fixed inset-0 z-[100] grid place-items-center p-4" style={{ background: "var(--scrim)" }} onClick={() => setPendingStartMatch(null)}>
+          <div className="surface-overlay rounded-xl p-5 max-w-md w-full animate-rise" onClick={(e) => e.stopPropagation()}>
+            <h2 className="text-base font-bold mb-3">Atribuir mesa para começar</h2>
+            <p className="text-xs text-[var(--text-secondary)] mb-4">
+              Escolhe uma mesa livre ou inicia a partida sem mesa atribuída.
+            </p>
+            <div className="space-y-2 mb-4 max-h-60 overflow-y-auto">
+              {tables.filter(t => t.is_active).map(t => (
+                <button
+                  key={t.id}
+                  onClick={async () => {
+                    await api.assignTable(pendingStartMatch.id, t.display_order);
+                    await guard(() => api.startMatch(pendingStartMatch.id), "Partida iniciada");
+                    setPendingStartMatch(null);
+                  }}
+                  className="w-full text-left px-3 py-2 rounded-md surface-subtle hover:bg-[var(--bg-hover)] transition text-sm font-medium"
+                >
+                  {t.name}
+                </button>
+              ))}
+            </div>
+            <div className="flex gap-2">
+              <button onClick={() => setPendingStartMatch(null)} className="btn flex-1">Cancelar</button>
+              <button
+                onClick={async () => {
+                  await guard(() => api.startMatch(pendingStartMatch.id), "Partida iniciada");
+                  setPendingStartMatch(null);
+                }}
+                className="btn btn-go flex-1"
+              >
+                Começar sem mesa
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -615,13 +712,21 @@ export default function Tournament() {
                   const won = (isA && w === "a") || (!isA && w === "b");
                   const drew = w === "draw";
                   const tone = m.status !== "finished" ? "var(--text-muted)" : won ? "var(--felt)" : drew ? "var(--azure)" : "var(--clay)";
+                  
+                  // GAP 3 FIX: Invert score orientation so wins always read from the selected team's side
+                  const [scoreOwn, scoreOpp] = isA 
+                    ? [m.score_a, m.score_b] 
+                    : [m.score_b, m.score_a];
+
                   return (
                     <div key={m.id} className="surface-card rounded-lg px-3 py-2 flex items-center gap-2">
                       <span className="chip shrink-0" style={{ color: tone }}>
                         {m.status !== "finished" ? STATUS_LABEL[m.status] : won ? "V" : drew ? "E" : "D"}
                       </span>
                       <span className="text-xs flex-1 truncate">{isBye(m) ? "Isento (bye)" : teamLabel(byId.get(opp ?? 0), opp)}</span>
-                      <span className="font-mono text-xs font-bold tabular-nums shrink-0">{m.score_a ?? "-"}:{m.score_b ?? "-"}</span>
+                      <span className="font-mono text-xs font-bold tabular-nums shrink-0">
+                        {scoreOwn ?? "-"}:{scoreOpp ?? "-"}
+                      </span>
                       <span className="text-[9px] font-mono text-[var(--text-muted)] shrink-0">R{m.round}</span>
                     </div>
                   );
@@ -662,23 +767,36 @@ function Row({ m, byId, tables, isAdmin, showTarget, target, progress, selected,
   progress: (x: { wins: number; draws: number; losses: number }) => number;
   selected: boolean; onToggle: () => void;
   onAssign: (id: number, n: number) => void; onUnassign: (id: number) => void;
-  onStart: (id: number) => void; onRevert: (id: number) => void; onScore: (m: Match) => void;
+  onStart: (m: Match) => void; onRevert: (id: number) => void; onScore: (m: Match) => void;
   onPin: (table: TableConfig) => void;
 }) {
   const [table, setTable] = useState("");
+  const [showTableInput, setShowTableInput] = useState(false);
   const ready = isReady(m), bye = isBye(m), w = outcome(m);
-  const canAssign = isAdmin && m.status === "draft" && ready;
-  const canStart = isAdmin && m.status === "pending";
+  const hasTable = (m.table_id !== null && m.table_id > 0) || m.table_no > 0;
+  const canSelect = isAdmin && m.status === "draft" && ready;
+  const canAssign = isAdmin && ready && (m.status === "draft" || (m.status === "pending" && !hasTable));
+  const canStart = isAdmin && m.status === "pending" && ready;
   const canScore = isAdmin && m.status === "playing" && ready;
   const canRevert = isAdmin && m.status === "finished" && !bye;
 
-  const tableCfg = m.table_no > 0
-    ? tables.find((tb) => tb.display_order === m.table_no || tb.name === `Mesa ${m.table_no}`) ?? null
-    : null;
+  const tableCfg =
+    (m.table_id ? tables.find((tb) => tb.id === m.table_id) : null) ??
+    (m.table_no > 0
+      ? tables.find((tb) => tb.display_order === m.table_no || tb.name === `Mesa ${m.table_no}`) ?? null
+      : null);
 
-  const resultType = (m as Match & { result_type?: string | null }).result_type;
-  const statusText = resultType === "forfeit"
-    ? "Forfeit"
+  const resultType = m.result_type;
+  const isWoResult =
+    resultType === "forfeit" ||
+    resultType === "forfeit_a" ||
+    resultType === "forfeit_b" ||
+    resultType === "wo_a" ||
+    resultType === "wo_b";
+  const statusText = isWoResult
+    ? "Forfeit / W.O."
+    : resultType === "soft_draw"
+    ? "Soft Draw"
     : resultType === "withdrawal"
     ? "Desistência"
     : bye
@@ -697,7 +815,7 @@ function Row({ m, byId, tables, isAdmin, showTarget, target, progress, selected,
         ? { borderColor: "color-mix(in oklab, var(--felt) 45%, var(--border-subtle))" }
         : selected ? { borderColor: "var(--wine)" } : undefined}>
       <div className="flex items-start gap-3 px-4 py-3">
-        {canAssign && (
+        {canSelect && (
           <input type="checkbox" checked={selected} onChange={onToggle}
             className="mt-1 w-4 h-4 accent-[var(--wine)] shrink-0" aria-label="Selecionar jogo" />
         )}
@@ -705,14 +823,28 @@ function Row({ m, byId, tables, isAdmin, showTarget, target, progress, selected,
           <div className="flex items-center gap-2 mb-1.5 flex-wrap">
             <span className="text-[10px] font-mono uppercase tracking-wider text-[var(--text-muted)] flex items-center gap-1">
               <Table2 size={10} />
-              {m.table_no > 0 ? (tableCfg?.name ?? `Mesa ${String(m.table_no).padStart(2, "0")}`) : "Sem mesa"}
+              {m.table_name
+                ? m.table_name
+                : tableCfg?.name
+                ? tableCfg.name
+                : m.table_no > 0
+                ? `Mesa ${String(m.table_no).padStart(2, "0")}`
+                : "Sem mesa"}
             </span>
-            <span className="chip" style={{ color: statusHue(m.status) }}>
+            <span
+              className="chip"
+              style={{ color: resultType === "soft_draw" ? "var(--azure)" : statusHue(m.status) }}
+            >
               {m.status === "playing" && <span className="w-1.5 h-1.5 rounded-full bg-current animate-live" />}
               {statusText}
             </span>
             {m.bracket_position !== null && (
               <span className="text-[10px] font-mono text-[var(--text-muted)]">J{m.bracket_position + 1}</span>
+            )}
+            {m.sets && m.sets.length > 0 && (
+              <span className="text-[10px] font-mono text-[var(--text-muted)] tabular-nums">
+                ({m.sets.map((st) => `${st.a}-${st.b}`).join(", ")})
+              </span>
             )}
           </div>
           <Line name={m.team_a_id > 0 ? teamLabel(byId.get(m.team_a_id), m.team_a_id) : "A definir"}
@@ -738,7 +870,7 @@ function Row({ m, byId, tables, isAdmin, showTarget, target, progress, selected,
         </div>
       </div>
 
-      {canAssign && (
+      {canAssign && m.status === "draft" && (
         <form onSubmit={(e) => { e.preventDefault(); const n = parseInt(table, 10); if (n > 0) { onAssign(m.id, n); setTable(""); } }}
           className="px-4 pb-3 flex gap-2">
           <input type="number" min="1" placeholder="Mesa #" value={table} onChange={(e) => setTable(e.target.value)}
@@ -747,9 +879,35 @@ function Row({ m, byId, tables, isAdmin, showTarget, target, progress, selected,
         </form>
       )}
       {canStart && (
-        <div className="px-4 pb-3 flex gap-2">
-          <button onClick={() => onUnassign(m.id)} className="btn h-9 px-2.5" title="Retirar mesa"><Undo2 size={13} /></button>
-          <button onClick={() => onStart(m.id)} className="btn btn-go h-9 flex-1"><Play size={13} /> Começar partida</button>
+        <div className="px-4 pb-3 space-y-2">
+          <div className="flex gap-2">
+            {hasTable ? (
+              <button onClick={() => onUnassign(m.id)} className="btn h-9 px-2.5" title="Retirar mesa"><Undo2 size={13} /></button>
+            ) : (
+              <button type="button" onClick={() => setShowTableInput((v) => !v)} className="btn h-9 px-2.5" title="Atribuir mesa">
+                <Table2 size={13} /> Mesa
+              </button>
+            )}
+           <button onClick={() => onStart(m)} className="btn btn-go h-9 flex-1"><Play size={13} /> Começar partida</button>
+          </div>
+          {canAssign && showTableInput && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const n = parseInt(table, 10);
+                if (n > 0) {
+                  onAssign(m.id, n);
+                  setTable("");
+                  setShowTableInput(false);
+                }
+              }}
+              className="flex gap-2"
+            >
+              <input type="number" min="1" placeholder="Mesa #" value={table} onChange={(e) => setTable(e.target.value)}
+                className="field h-8 w-28 font-mono text-xs" />
+              <button type="submit" disabled={!table || parseInt(table, 10) <= 0} className="btn btn-wine h-8 text-xs">Atribuir</button>
+            </form>
+          )}
         </div>
       )}
       {canScore && (

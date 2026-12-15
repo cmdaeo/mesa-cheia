@@ -58,6 +58,14 @@ export class SyncSocket {
     };
   }
 
+  send(data: unknown): boolean {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.ws.send(typeof data === "string" ? data : JSON.stringify(data));
+      return true;
+    }
+    return false;
+  }
+
   private scheduleRetry() {
     window.setTimeout(() => {
       if (!this.closed) this.connect();

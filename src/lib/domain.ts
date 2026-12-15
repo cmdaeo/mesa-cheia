@@ -235,8 +235,13 @@ export const isForfeit = (m: Match) => m.result_type === "forfeit" || m.result_t
 
 export const RESULT_TYPE_LABEL: Record<string, string> = {
   manual: "Manual",
+  soft_draw: "Soft Draw",
   referee: "Árbitro",
   forfeit: "Falta de comparência",
+  forfeit_a: "Falta de comparência",
+  forfeit_b: "Falta de comparência",
+  wo_a: "Falta de comparência",
+  wo_b: "Falta de comparência",
   withdrawal: "Desistência",
   bye: "Isento",
   knockout_bye: "Isento",
@@ -244,7 +249,9 @@ export const RESULT_TYPE_LABEL: Record<string, string> = {
 
 export type Outcome = "a" | "b" | "draw" | null;
 export function outcome(m: Match): Outcome {
-  if (m.status !== "finished" || m.score_a === null || m.score_b === null) return null;
+  if (m.status !== "finished") return null;
+  if (m.result_type === "soft_draw") return "draw";
+  if (m.score_a === null || m.score_b === null) return null;
   return m.score_a > m.score_b ? "a" : m.score_b > m.score_a ? "b" : "draw";
 }
 

@@ -147,24 +147,17 @@ export default function ConnectionIndicator() {
     );
     sock.connect();
 
-    const maybeSend = (sock as unknown as { send?: (payload: unknown) => void }).send;
-    let pingTimer = 0;
-    if (typeof maybeSend === "function") {
-      pingTimer = window.setInterval(() => {
-        if (disposed) return;
-        pingStart.current = performance.now();
+    const pingTimer = window.setInterval(() => {
+      if (disposed) return;
+      pingStart.current = performance.now();
+      if (sock.send({ type: "ping", ts: Date.now() })) {
         pulseTx();
-        try {
-          maybeSend.call(sock, { type: "ping", ts: Date.now() });
-        } catch {
-          // Ignore send errors while socket reconnects
-        }
-      }, 3000);
-    }
+      }
+    }, 3000);
 
     return () => {
       disposed = true;
-      if (pingTimer) clearInterval(pingTimer);
+      clearInterval(pingTimer);
       sock.close();
     };
   }, []);

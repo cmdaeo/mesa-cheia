@@ -108,6 +108,7 @@ pub fn run() {
             commands::generate_referee_pin,
             commands::submit_referee_result,
             commands::tv_dashboard,
+            commands::get_standings,
             commands::apply_penalty,
             commands::promote_to_knockout_cmd,
         ])

@@ -7,7 +7,8 @@ import {
   eliminatedTeams, formatClock, formatElapsed, groupByRound, isBracket, isBye, isLeague,
   knockoutChampion, modeMeta, roundName, roundsOf, sortPlayers, sortTeams, standingsValue, teamLabel,
 } from "../lib/domain";
-import { pointsOf, rulerLabel, victoryLabel } from "../lib/scoring";
+import { rulerLabel, victoryLabel } from "../lib/scoring";
+import { progressOf } from "../lib/playbook";
 import ConnectionIndicator from "../components/ConnectionIndicator";
 
 interface Dock {
@@ -132,18 +133,16 @@ export default function BigScreen() {
   const out = bracket ? eliminatedTeams(matches) : new Set<number>();
   const finished = t?.status === "finished";
 
-  const progressOf = (x: { wins: number; draws: number; losses: number }) =>
-    s.victory === "points" ? pointsOf(s, x) : x.wins;
   const raceTarget = !bracket && !league && s.victory !== "rounds";
 
   const champName = (() => {
     if (champId) return teamLabel(byId.get(champId), champId);
     if (raceTarget) {
       if (individual) {
-        const p = rankedPlayers.find((x) => progressOf(x) >= s.target_wins);
+        const p = rankedPlayers.find((x) => progressOf(s, x) >= s.target_wins);
         if (p) return p.name;
       } else {
-        const x = rankedTeams.find((v) => progressOf(v) >= s.target_wins);
+        const x = rankedTeams.find((v) => progressOf(s, v) >= s.target_wins);
         if (x) return teamLabel(x);
       }
     }
@@ -162,7 +161,9 @@ export default function BigScreen() {
   const shown = playing.slice(page * perPage, page * perPage + perPage);
 
   const tableLabel = (m: Match) =>
-    tableNames[m.id] ?? `MESA ${String(m.table_no).padStart(2, "0")}`;
+    m.table_name?.trim() ||
+    tableNames[m.id] ||
+    (m.table_no > 0 ? `MESA ${String(m.table_no).padStart(2, "0")}` : "SEM MESA");
 
   async function toggleFs() {
     try {
@@ -314,6 +315,11 @@ export default function BigScreen() {
                         <div className="pt-[0.5em] text-[1.3em] font-bold truncate">
                           {teamLabel(byId.get(m.team_b_id ?? 0), m.team_b_id)}
                         </div>
+                        {m.sets && m.sets.length > 0 && (
+                          <div className="pt-[0.45em] text-[0.75em] font-mono text-[var(--text-muted)] tabular-nums">
+                            Sets: {m.sets.map((st) => `${st[0]}-${st[1]}`).join(" · ")}
+                          </div>
+                        )}
                       </div>
                     </div>
                   ))}
