@@ -1,6 +1,6 @@
 [package]
 name = "mesa-cheia"
-version = "1.0.0"
+version = "1.0.1"
 description = "Gestor de torneios"
 authors = ["cmdaeo"]
 edition = "2024"

@@ -41,6 +41,13 @@ jobs:
         with:
           tagName: v__VERSION__
           releaseName: "Mesa Cheia v__VERSION__"
-          releaseBody: "See the assets below to download and install Mesa Cheia for Windows."
+          releaseBody: |
+            ## Instalação (Windows)
+            1. Em **Assets** (no fundo desta página), descarrega o ficheiro **`Mesa Cheia___VERSION___x64-setup.exe`**.
+            2. Executa o instalador descarregado.
+            3. Se aparecer o aviso azul do Windows SmartScreen (*"O Windows protegeu o seu PC"*), clica em **Mais informações** → **Executar mesmo assim**.
+
+            > **Nota:** Não requer permissões de administrador nem ligação à internet após a instalação.
           releaseDraft: true
           prerelease: false
+          args: "--bundles nsis"

@@ -52,13 +52,13 @@ Endpoints WebSocket: `/api/ws` (clientes), `/api/tournaments/:id/tv/ws` e `/api/
 - **Backend:** 69 comandos Tauri, 78 rotas REST e 3 endpoints WebSocket. O motor de torneios (`src-tauri/src/engine`) concentra regras de formatos, emparelhamento, progressão de fases e desempates.
 - **Dados:** SQLite embutido via `rusqlite` (feature `bundled`), sem instalação externa.
 
-### Métricas reais (v1.0.0, build de release Windows x64)
+### Métricas reais (v1.0.1, build de release Windows x64)
 
 Medidas numa máquina local com Windows, a partir do build de release e do instalador gerados pelo projeto:
 
 | Item | Valor |
 | --- | --- |
-| Instalador NSIS (`Mesa Cheia_1.0.0_x64-setup.exe`) | 3 443 632 B ≈ **3,3 MiB** |
+| Instalador NSIS (`Mesa Cheia_1.0.1_x64-setup.exe`) | 3 443 632 B ≈ **3,3 MiB** |
 | Executável instalado (`mesa-cheia.exe`) | 9 978 880 B ≈ **9,5 MiB** |
 | Frontend compilado (`dist/`) | ≈ **866 KB** (JS 699 KB, CSS 53 KB, 4 fontes `.woff2` 109 KB) |
 | Janela disponível no arranque | **0,9 s** no primeiro arranque; **0,05 s** nos seguintes (mediana de 3 execuções; mede a janela nativa, não o fim do carregamento da interface) |

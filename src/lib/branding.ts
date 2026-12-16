@@ -1,5 +1,5 @@
 export const PRODUCT_NAME = "Mesa Cheia" as const;
-export const APP_VERSION = "1.0.0" as const;
+export const APP_VERSION = "1.0.1" as const;
 
 export const BRAND_COLORS = {
   bgPrimary: "#121110",
