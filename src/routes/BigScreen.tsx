@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { Maximize2, Minimize2, X, Clock, Trophy, RotateCcw, Sun, Moon, Sparkles, Eye, Table2 } from "lucide-react";
 import { api, isDesktop } from "../lib/api";
@@ -22,7 +22,7 @@ interface Dock {
   scale: number; columns: number; rotate: number;
   clock: boolean; standings: boolean; spotlight: boolean; grain: boolean; dark: boolean;
 }
-const DEFAULTS: Dock = { scale: 1, columns: 2, rotate: 0, clock: true, standings: true, spotlight: true, grain: true, dark: true };
+const DEFAULTS: Dock = { scale: 1, columns: 2, rotate: 0, clock: true, standings: true, spotlight: true, grain: true, dark: false };
 const KEY = "mc.bigscreen.dock";
 const loadDock = (): Dock => {
   try {
@@ -47,12 +47,61 @@ export default function BigScreen() {
   const [now, setNow] = useState(() => Date.now());
   const [page, setPage] = useState(0);
   const [dock, setDock] = useState<Dock>(loadDock);
+  const [dockOpen, setDockOpen] = useState(true);
+  const dockRef = useRef<HTMLDivElement>(null);
+  const hideTimer = useRef<number | null>(null);
+  const draggingRef = useRef(false);
   const set = <K extends keyof Dock>(k: K, v: Dock[K]) => setDock((d) => ({ ...d, [k]: v }));
 
   useEffect(() => { localStorage.setItem(KEY, JSON.stringify(dock)); }, [dock]);
   useEffect(() => {
     const h = window.setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(h);
+  }, []);
+
+  useEffect(() => {
+    const clearHide = () => {
+      if (hideTimer.current !== null) {
+        window.clearTimeout(hideTimer.current);
+        hideTimer.current = null;
+      }
+    };
+    const scheduleHide = (delay = 500) => {
+      if (draggingRef.current || hideTimer.current !== null) return;
+      hideTimer.current = window.setTimeout(() => {
+        hideTimer.current = null;
+        if (!draggingRef.current) setDockOpen(false);
+      }, delay);
+    };
+
+    // Peek inicial de 2.5s ao abrir o ecrã
+    scheduleHide(2500);
+
+    const onMouseMove = (e: MouseEvent) => {
+      const rect = dockRef.current?.getBoundingClientRect();
+      const inDock = rect ? e.clientY >= rect.top - 16 : false;
+      const nearBottom = window.innerHeight - e.clientY <= 80;
+
+      if (nearBottom || inDock || draggingRef.current) {
+        clearHide();
+        setDockOpen(true);
+      } else {
+        scheduleHide(500);
+      }
+    };
+
+    const onMouseLeave = () => scheduleHide(450);
+    const onPointerUp = () => { draggingRef.current = false; };
+
+    window.addEventListener("mousemove", onMouseMove, { passive: true });
+    window.addEventListener("pointerup", onPointerUp);
+    document.documentElement.addEventListener("mouseleave", onMouseLeave);
+    return () => {
+      clearHide();
+      window.removeEventListener("mousemove", onMouseMove);
+      window.removeEventListener("pointerup", onPointerUp);
+      document.documentElement.removeEventListener("mouseleave", onMouseLeave);
+    };
   }, []);
 
   const refresh = useCallback(async () => {
@@ -411,7 +460,22 @@ export default function BigScreen() {
             )}
           </div>
 
-          <div className="sticky bottom-0 z-40 border-t border-[var(--border-subtle)] bg-[color-mix(in_oklab,var(--bg-surface)_92%,transparent)] backdrop-blur-xl px-4 py-2.5">
+          <div
+            ref={dockRef}
+            onPointerDown={() => { draggingRef.current = true; }}
+            onFocusCapture={() => {
+              if (hideTimer.current !== null) {
+                window.clearTimeout(hideTimer.current);
+                hideTimer.current = null;
+              }
+              setDockOpen(true);
+            }}
+            className={`fixed bottom-0 inset-x-0 z-40 border-t border-[var(--border-subtle)] bg-[color-mix(in_oklab,var(--bg-surface)_92%,transparent)] backdrop-blur-xl px-4 py-2.5 transition-all duration-300 ease-out ${
+              dockOpen
+                ? "translate-y-0 opacity-100 pointer-events-auto"
+                : "translate-y-full opacity-0 pointer-events-none"
+            }`}
+          >
             <div className="flex items-center gap-4 flex-wrap text-[11px]">
               <Slider label="Escala" value={dock.scale} min={0.7} max={1.7} step={0.05} onChange={(v) => set("scale", v)} fmt={(v) => `${v.toFixed(2)}×`} hue={meta.hue} />
               <Stepper label="Colunas" value={dock.columns} min={1} max={4} onChange={(v) => set("columns", v)} hue={meta.hue} />

@@ -30,9 +30,72 @@ type PipelineRecipe = "ffa_to_2v2" | "groups_to_ko" | "ffa_to_final" | "consolat
 
 const VIEW_KEY = "mc.setup.view";
 const YEAR = () => String(new Date().getFullYear()).slice(-2);
-const CARDS = [`Taça do Balcão ${YEAR()}`, "Torneio dos Campeões", "Jogo Fino", "Corte Fino", "Mesa pros Finos", "Clássico Nogueirense", "Puxa-Trunfo", "Masters de Sever"];
-const BALL = [`Taça de Nogueira ${YEAR()}`, "Champions do Balcão", "Supertaça do Café", "Copa Sever", "Mundialito do Parque"];
-const LEAGUE = [`Liga Nogueirense ${YEAR()}`, "Campeonato do Balcão", "Pontos Corridos de Sever", "Liga da Aldeia"];
+
+const CARDS = [
+  `World Series ${YEAR()}`,
+  `Grand Slam ${YEAR()}`,
+  `Masters ${YEAR()}`,
+  "Jogo Fino",
+  "Com Finos e Finas",
+  "Preferes finos ou finas?",
+  "Mesa pros Finos",
+  "Puxa-Trunfo",
+  "Torneio dos Campeões",
+  "Bandeira Branca",
+  "Wimbledon",
+  "Roland Garros",
+  "US Open",
+  "Australian Open",
+  "World Poker Tour",
+  "Royal Flush",
+  "All-In",
+  "Quatro Ases",
+  "Mão de Ferro",
+  "Vaza Seca",
+  "Bisca Limpa",
+  "Cartada Final",
+  "Rei da Mesa",
+  "Sem Renúncia",
+  "Ases & Manilhas",
+];
+
+const BALL = [
+  `Champions League ${YEAR()}`,
+  `Libertadores ${YEAR()}`,
+  `Mundial ${YEAR()}`,
+  `Euro ${YEAR()}`,
+  `Supertaça ${YEAR()}`,
+  "World Cup",
+  "FA Cup",
+  "Copa del Rey",
+  "Taça de Portugal",
+  "Copa Europa",
+  "Europa League",
+  "Conference League",
+  "Taça Intercontinental",
+  "Mundial de Clubes",
+  "O Clássico",
+  "Mata-Mata",
+  "Taça de Ouro",
+];
+
+const LEAGUE = [
+  `Premier League ${YEAR()}`,
+  `La Liga ${YEAR()}`,
+  `Serie A ${YEAR()}`,
+  `Bundesliga ${YEAR()}`,
+  `Liga Portugal ${YEAR()}`,
+  `Nations League ${YEAR()}`,
+  "Brasileirão",
+  "Ligue 1",
+  "Eredivisie",
+  "Superliga",
+  "Liga dos Campeões",
+  "Diamond League",
+  "MLS",
+  "Primeira Liga",
+  "Divisão de Honra",
+];
 
 const pool = (m: string) => (m === "knockout" ? BALL : m === "league" ? LEAGUE : CARDS);
 const pick = (m: string, cur: string) => {

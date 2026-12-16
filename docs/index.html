@@ -1,0 +1,924 @@
+<!doctype html>
+<html lang="pt-PT">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mesa Cheia — Gestor de torneios offline para Windows</title>
+  <meta name="description" content="Organiza torneios no PC sem Excel nem internet. Sorteia mesas, dá um PIN de 6 dígitos aos árbitros no telemóvel e projeta a classificação numa TV.">
+  <meta name="theme-color" content="#106b43">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect x='16' y='16' width='480' height='480' rx='120' fill='%236A2435'/%3E%3Ccircle cx='256' cy='256' r='130' fill='none' stroke='%23FDEFD2' stroke-width='26' stroke-dasharray='144 60'/%3E%3Cpath d='M256 192L276 236L320 256L276 276L256 320L236 276L192 256L236 236Z' fill='%23F4A949'/%3E%3C/svg%3E">
+  <link rel="preload" href="fonts/schibsted-grotesk-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <style>
+    @font-face{font-family:"Schibsted Grotesk Variable";font-style:normal;font-display:swap;font-weight:400 900;src:url("fonts/schibsted-grotesk-latin-ext-wght-normal.woff2") format("woff2-variations");unicode-range:U+100-2BA,U+2BD-2C5,U+2C7-2CC,U+2CE-2D7,U+2DD-2FF,U+304,U+308,U+329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF}
+    @font-face{font-family:"Schibsted Grotesk Variable";font-style:normal;font-display:swap;font-weight:400 900;src:url("fonts/schibsted-grotesk-latin-wght-normal.woff2") format("woff2-variations");unicode-range:U+0000-00FF,U+131,U+152-153,U+2BB-2BC,U+2C6,U+2DA,U+2DC,U+304,U+308,U+329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+    @font-face{font-family:"Azeret Mono Variable";font-style:normal;font-display:swap;font-weight:100 900;src:url("fonts/azeret-mono-latin-ext-wght-normal.woff2") format("woff2-variations");unicode-range:U+100-2BA,U+2BD-2C5,U+2C7-2CC,U+2CE-2D7,U+2DD-2FF,U+304,U+308,U+329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF}
+    @font-face{font-family:"Azeret Mono Variable";font-style:normal;font-display:swap;font-weight:100 900;src:url("fonts/azeret-mono-latin-wght-normal.woff2") format("woff2-variations");unicode-range:U+0000-00FF,U+131,U+152-153,U+2BB-2BC,U+2C6,U+2DA,U+2DC,U+304,U+308,U+329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+
+    :root{
+      color-scheme:light;
+      --canvas:#f3efe4;
+      --surface:#fffdf6;
+      --subtle:#eae2d1;
+      --hover:#ded4bd;
+      --border:#d5cbb6;
+      --border-strong:#b0a388;
+      --ink:#17140f;
+      --ink-2:#463f34;
+      --muted:#696051;
+      --felt:#106b43;
+      --felt-2:#0b5233;
+      --wine:#8d2740;
+      --brass:#a8660a;
+      --azure:#1668b3;
+      --on-felt:#ffffff;
+      --ring:#a8660a;
+      --shadow:0 1px 0 rgba(255,255,255,.8) inset,0 18px 42px -26px rgba(23,20,15,.42);
+      --shadow-lg:0 28px 64px -30px rgba(23,20,15,.55);
+      --maxw:1120px;
+      --header-h:68px;
+      --sans:"Schibsted Grotesk Variable","Schibsted Grotesk",ui-sans-serif,system-ui,"Segoe UI",sans-serif;
+      --mono:"Azeret Mono Variable","Azeret Mono",ui-monospace,"Cascadia Mono",Consolas,monospace;
+    }
+
+    *,*::before,*::after{box-sizing:border-box}
+    html{
+      scroll-behavior:smooth;
+      scroll-padding-top:calc(var(--header-h) + 20px);
+      max-width:100%;
+      overflow-x:clip;
+    }
+    body{
+      margin:0;
+      max-width:100%;
+      overflow-x:clip;
+      font-family:var(--sans);
+      color:var(--ink);
+      line-height:1.6;
+      background:
+        radial-gradient(120% 90% at 10% -10%,color-mix(in oklab,var(--felt) 24%,transparent),transparent 60%),
+        radial-gradient(90% 80% at 92% 0%,color-mix(in oklab,var(--wine) 20%,transparent),transparent 55%),
+        radial-gradient(120% 120% at 50% 120%,color-mix(in oklab,var(--brass) 16%,transparent),transparent 60%),
+        linear-gradient(168deg,var(--canvas),var(--subtle));
+      background-attachment:fixed;
+      -webkit-font-smoothing:antialiased;
+      text-rendering:optimizeLegibility;
+    }
+    body::before{
+      content:"";position:fixed;inset:0;z-index:0;pointer-events:none;opacity:.32;mix-blend-mode:overlay;
+      background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)' opacity='.4'/%3E%3C/svg%3E");
+    }
+
+    .page{position:relative;z-index:1;width:100%;overflow-x:clip}
+    img{max-width:100%;height:auto;display:block}
+    a{color:inherit}
+    h1,h2,h3,p{margin-top:0}
+    :focus-visible{outline:3px solid var(--ring);outline-offset:3px;border-radius:6px}
+
+    .skip{position:absolute;left:-999px;top:10px;z-index:100;background:var(--ink);color:var(--surface);padding:10px 14px;border-radius:8px;font-weight:700;text-decoration:none}
+    .skip:focus{left:12px}
+
+    /* Generous side margins across all viewports */
+    .wrap{
+      width:min(var(--maxw), calc(100% - clamp(36px, 7vw, 112px)));
+      margin-inline:auto;
+      min-width:0;
+    }
+
+    /* Header */
+    .site-header{
+      position:sticky;top:0;z-index:50;
+      border-bottom:1px solid var(--border);
+      background:color-mix(in oklab,var(--canvas) 88%,transparent);
+      backdrop-filter:blur(14px);
+    }
+    .site-header .wrap{display:flex;align-items:center;gap:1.25rem;min-height:var(--header-h)}
+    .brand{display:flex;align-items:center;gap:.7rem;text-decoration:none;font-weight:800;letter-spacing:-.02em;font-size:1.08rem;flex:none}
+    .brand svg{width:36px;height:36px;border-radius:9px;box-shadow:0 8px 18px -12px rgba(58,14,24,.9)}
+    .brand small{display:block;font-family:var(--mono);font-size:.58rem;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);line-height:1.15}
+    .nav{display:flex;align-items:center;gap:1.5rem;margin-left:auto}
+    .nav a{font-size:.88rem;font-weight:600;color:var(--ink-2);text-decoration:none}
+    .nav a:hover{color:var(--ink)}
+    .nav .btn{min-height:38px;padding:0 1rem;font-size:.82rem;color:var(--on-felt)}
+    @media (max-width:780px){.nav a:not(.btn){display:none}}
+
+    /* Buttons */
+    .btn{
+      display:inline-flex;align-items:center;justify-content:center;gap:.55rem;
+      min-height:48px;padding:0 1.3rem;border-radius:10px;
+      font-size:.94rem;font-weight:700;text-decoration:none;
+      border:1px solid var(--border-strong);
+      background:var(--surface);color:var(--ink);
+      transition:background .15s,border-color .15s,transform .1s,box-shadow .15s;
+    }
+    .btn:hover{background:var(--subtle)}
+    .btn:active{transform:translateY(1px)}
+    .btn-primary{
+      background:var(--felt);border-color:var(--felt);color:var(--on-felt);
+      box-shadow:0 14px 28px -14px color-mix(in oklab,var(--felt) 90%,transparent),0 1px 0 rgba(255,255,255,.22) inset;
+    }
+    .btn-primary:hover{
+      background:var(--felt-2);border-color:var(--felt-2);
+      box-shadow:0 18px 32px -14px color-mix(in oklab,var(--felt-2) 95%,transparent),0 1px 0 rgba(255,255,255,.22) inset;
+    }
+    .btn svg{width:17px;height:17px;flex:none}
+
+    /* 1. HERO — fits first viewport cleanly with generous breathing room */
+    .hero{
+      padding:clamp(36px, 6vh, 72px) 0 clamp(44px, 7vh, 80px);
+      min-height:calc(100svh - var(--header-h));
+      display:flex;
+      align-items:center;
+    }
+    .hero-grid{
+      display:grid;
+      grid-template-columns:minmax(0, 1fr) minmax(0, 1.05fr);
+      gap:clamp(32px, 5vw, 64px);
+      align-items:center;
+      width:100%;
+    }
+    .hero-tag{
+      display:inline-block;font-family:var(--mono);font-size:.74rem;font-weight:700;
+      letter-spacing:.08em;text-transform:uppercase;color:var(--wine);
+      margin-bottom:.75rem;
+    }
+    .hero h1{
+      font-size:clamp(2.1rem, 4.3vw, 3.4rem);
+      line-height:1.06;letter-spacing:-.04em;font-weight:800;
+      color:var(--ink);margin-bottom:1.05rem;
+    }
+    .hero h1 span{color:var(--felt)}
+    .lede{
+      font-size:clamp(1rem, 1.3vw, 1.12rem);
+      color:var(--ink-2);max-width:46ch;
+      margin-bottom:1.6rem;
+    }
+    .actions{display:flex;flex-wrap:wrap;gap:.75rem;margin-bottom:1.15rem}
+    .trust-badges{display:flex;flex-wrap:wrap;gap:.45rem;margin-bottom:.9rem}
+    .trust-badge{
+      display:inline-flex;align-items:center;gap:.35rem;
+      font-family:var(--mono);font-size:.68rem;font-weight:700;letter-spacing:.04em;
+      padding:.3rem .6rem;border-radius:999px;
+      background:var(--surface);border:1px solid var(--border);color:var(--ink-2);
+    }
+    .trust-badge svg{width:12px;height:12px;color:var(--felt)}
+    .fineprint{font-family:var(--mono);font-size:.72rem;color:var(--muted);margin:0}
+
+    /* Layered Hero Device Pair — strictly inside bounds (no negative offsets) */
+    .hero-art{position:relative;padding-bottom:24px;min-width:0}
+    .shot-frame{
+      background:var(--surface);border:1px solid var(--border-strong);
+      border-radius:16px;padding:8px;box-shadow:var(--shadow-lg);
+    }
+    .shot-frame img{
+      border-radius:10px;border:1px solid var(--border);
+      width:100%;height:auto;max-height:min(54dvh, 460px);object-fit:contain;
+    }
+    .phone-frame{
+      position:absolute;right:12px;bottom:0;
+      width:clamp(104px, 14vw, 160px);
+      background:var(--surface);border:2px solid var(--ink);
+      border-radius:20px;padding:5px;box-shadow:var(--shadow-lg);
+    }
+    .phone-frame img{border-radius:14px;border:1px solid var(--border)}
+
+    /* General Section Rhythm — spacious, never cramped */
+    section:not(.hero){
+      padding:clamp(60px, 8.5vw, 108px) 0;
+      border-top:1px solid color-mix(in oklab,var(--border) 75%,transparent);
+    }
+    .section-head{
+      max-width:660px;
+      margin-bottom:clamp(28px, 4vw, 44px);
+    }
+    .section-head h2{
+      font-size:clamp(1.7rem, 3.1vw, 2.35rem);
+      line-height:1.1;letter-spacing:-.035em;font-weight:800;
+      margin-bottom:.65rem;
+    }
+    .section-head p{
+      color:var(--ink-2);font-size:clamp(.95rem, 1.2vw, 1.05rem);margin:0;
+    }
+
+    /* 2. COMPARISON */
+    .cmp-wrap{
+      width:100%;max-width:100%;overflow-x:auto;
+      border:1px solid var(--border-strong);border-radius:16px;
+      background:var(--surface);box-shadow:var(--shadow);
+      margin-bottom:clamp(24px, 3.5vw, 36px);
+    }
+    .cmp-table{width:100%;border-collapse:collapse;text-align:left;font-size:.9rem;min-width:640px}
+    .cmp-table th,.cmp-table td{padding:.95rem 1.15rem;border-bottom:1px solid var(--border);vertical-align:middle}
+    .cmp-table thead th{
+      background:var(--subtle);font-family:var(--mono);font-size:.72rem;
+      text-transform:uppercase;letter-spacing:.07em;color:var(--ink-2);font-weight:700;
+    }
+    .cmp-table thead th.hl{background:var(--felt);color:var(--on-felt);font-size:.75rem}
+    .cmp-table tbody tr:last-child td{border-bottom:none}
+    .cmp-table td:first-child{font-weight:800;color:var(--ink);width:22%}
+    .cmp-table td{color:var(--muted)}
+    .cmp-table td.hl{
+      background:color-mix(in oklab,var(--felt) 8%,var(--surface));
+      color:var(--ink);font-weight:700;
+      border-left:2px solid color-mix(in oklab,var(--felt) 40%,transparent);
+    }
+    .cell-ok{display:inline-flex;align-items:center;gap:.5rem}
+    .cell-ok svg{width:15px;height:15px;color:var(--felt);flex:none}
+
+    .pillar-strip{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}
+    .pillar{
+      padding:1.45rem 1.5rem;
+      border:1px solid var(--border);border-radius:14px;
+      background:var(--surface);box-shadow:var(--shadow);
+      border-top:3px solid var(--accent,var(--felt));
+    }
+    .pillar-kicker{
+      font-family:var(--mono);font-size:.72rem;font-weight:800;
+      letter-spacing:.05em;text-transform:uppercase;
+      color:var(--accent,var(--felt));margin-bottom:.4rem;display:block;
+    }
+    .pillar h3{font-size:1.02rem;font-weight:800;letter-spacing:-.015em;margin-bottom:.4rem}
+    .pillar p{font-size:.88rem;color:var(--ink-2);margin:0;line-height:1.52}
+
+    /* 3. CAPACIDADES (Balanced 2 + 4 Grid — spacious & uncluttered) */
+    .cap-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+    .cap-card{
+      padding:clamp(1.4rem, 2.5vw, 1.85rem);
+      border:1px solid var(--border);border-radius:16px;
+      background:var(--surface);box-shadow:var(--shadow);
+      display:flex;flex-direction:column;justify-content:space-between;
+      gap:1rem;
+    }
+    .cap-top{display:flex;align-items:center;gap:.75rem;margin-bottom:.65rem}
+    .cap-icon{
+      width:36px;height:36px;border-radius:9px;flex:none;
+      display:inline-flex;align-items:center;justify-content:center;
+      background:color-mix(in oklab,var(--accent,var(--felt)) 14%,var(--surface));
+      color:var(--accent,var(--felt));
+    }
+    .cap-icon svg{width:18px;height:18px}
+    .cap-card h3{font-size:1.1rem;font-weight:800;letter-spacing:-.015em;margin:0;line-height:1.25}
+    .cap-card p{font-size:.9rem;color:var(--ink-2);margin:0 0 .75rem;line-height:1.55}
+    .cap-list{margin:0;padding:0;list-style:none;display:grid;gap:.45rem}
+    .cap-list li{position:relative;padding-left:1.1rem;font-size:.86rem;color:var(--ink-2);line-height:1.48}
+    .cap-list li::before{content:"";position:absolute;left:0;top:.58em;width:6px;height:6px;border-radius:2px;background:var(--accent,var(--felt))}
+    .cap-list li b{color:var(--ink);font-weight:700}
+
+    .cap-tags{display:flex;flex-wrap:wrap;gap:.4rem;margin-top:.25rem}
+    .cap-tag{
+      font-family:var(--mono);font-size:.66rem;font-weight:700;letter-spacing:.03em;
+      padding:.24rem .55rem;border-radius:6px;
+      background:rgba(255,255,255,.15);color:#fff;
+      border:1px solid rgba(255,255,255,.32);
+    }
+
+    .cap-card.hl{
+      background:linear-gradient(160deg,var(--felt) 0%,var(--felt-2) 100%);
+      color:#fff;border-color:var(--felt-2);
+    }
+    .cap-card.hl h3{color:#fff;font-size:1.18rem}
+    .cap-card.hl p{color:rgba(255,255,255,.9)}
+    .cap-card.hl .cap-icon{background:rgba(255,255,255,.16);color:#fff}
+    .cap-card.hl .cap-list li{color:rgba(255,255,255,.92)}
+    .cap-card.hl .cap-list li::before{background:#fff}
+    .cap-card.hl .cap-list li b{color:#fff}
+
+    /* 4. INTERACTIVE TOUR */
+    .tour-shell{
+      background:var(--surface);border:1px solid var(--border-strong);
+      border-radius:16px;box-shadow:var(--shadow-lg);overflow:hidden;
+      min-width:0;
+    }
+    .tour-tabs{
+      display:flex;gap:8px;padding:12px 16px;
+      background:var(--subtle);border-bottom:1px solid var(--border);
+      overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none;
+    }
+    .tour-tabs::-webkit-scrollbar{display:none}
+    .tour-tab{
+      appearance:none;border:1px solid transparent;background:transparent;
+      color:var(--ink-2);font-family:var(--sans);font-size:.86rem;font-weight:700;
+      padding:.58rem 1rem;border-radius:9px;cursor:pointer;white-space:nowrap;
+      min-height:40px;transition:background .15s,color .15s;flex:none;
+    }
+    .tour-tab:hover{background:color-mix(in oklab,var(--surface) 65%,transparent);color:var(--ink)}
+    .tour-tab[aria-selected="true"]{background:var(--ink);color:var(--surface)}
+
+    .tour-panel{display:none;padding:clamp(20px, 3vw, 34px)}
+    .tour-panel.active{
+      display:grid;
+      grid-template-columns:minmax(0, 1.3fr) minmax(0, .7fr);
+      gap:clamp(22px, 3.5vw, 38px);
+      align-items:center;
+    }
+
+    .stage-media{
+      position:relative;display:block;border-radius:12px;overflow:hidden;
+      border:1px solid var(--border-strong);background:var(--subtle);
+      text-decoration:none;min-width:0;
+    }
+    .stage-media img{
+      width:100%;max-height:460px;aspect-ratio:16/10;
+      object-fit:contain;background:var(--subtle);
+    }
+    .stage-media.portrait{max-width:260px;margin-inline:auto;border-radius:20px;border:2px solid var(--ink)}
+    .stage-media.portrait img{aspect-ratio:auto;max-height:460px;object-fit:contain;background:var(--surface)}
+    .zoom-badge{
+      position:absolute;right:12px;bottom:12px;
+      background:rgba(23,20,15,.86);color:#fff;
+      font-family:var(--mono);font-size:.66rem;font-weight:700;
+      letter-spacing:.06em;text-transform:uppercase;
+      padding:.35rem .62rem;border-radius:6px;
+    }
+    .stage-media:hover .zoom-badge{background:var(--felt)}
+
+    .stage-info{min-width:0}
+    .stage-info h3{font-size:1.28rem;font-weight:800;letter-spacing:-.02em;margin-bottom:.6rem}
+    .stage-info p{font-size:.93rem;color:var(--ink-2);margin-bottom:1.1rem;line-height:1.58}
+    .stage-list{margin:0;padding:0;list-style:none;display:grid;gap:.6rem}
+    .stage-list li{position:relative;padding-left:1.15rem;font-size:.87rem;color:var(--ink);line-height:1.48}
+    .stage-list li::before{content:"";position:absolute;left:0;top:.56em;width:6px;height:6px;border-radius:2px;background:var(--felt)}
+
+    .wiz-steps{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:1rem}
+    .wiz-btn{
+      appearance:none;border:1px solid var(--border-strong);background:var(--canvas);
+      color:var(--ink-2);font-family:var(--mono);font-size:.72rem;font-weight:700;
+      padding:.45rem .75rem;border-radius:7px;cursor:pointer;min-height:36px;
+    }
+    .wiz-btn[aria-pressed="true"]{background:var(--felt);border-color:var(--felt);color:var(--on-felt)}
+
+    /* 5. ARCHITECTURE & FINAL CTA */
+    .tech-card{
+      padding:clamp(1.5rem, 3.2vw, 2.4rem);
+      border:1px solid var(--border);border-radius:16px;
+      background:var(--surface);box-shadow:var(--shadow);
+    }
+    .tech-head{max-width:660px;margin-bottom:clamp(22px, 3vw, 32px)}
+    .tech-head h2{font-size:clamp(1.65rem, 3vw, 2.3rem);line-height:1.1;letter-spacing:-.035em;font-weight:800;margin-bottom:.6rem}
+    .tech-head p{color:var(--ink-2);font-size:.98rem;margin:0}
+
+    .metrics{
+      display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1px;
+      background:var(--border);border:1px solid var(--border);
+      border-radius:12px;overflow:hidden;margin-bottom:clamp(20px, 3vw, 28px);
+    }
+    .metric{background:var(--surface);padding:1.1rem 1.2rem}
+    .metric small{display:block;font-family:var(--mono);font-size:.62rem;letter-spacing:.08em;text-transform:uppercase;color:var(--felt);font-weight:700;margin-bottom:.3rem}
+    .metric b{display:block;font-family:var(--mono);font-size:clamp(1.15rem, 1.9vw, 1.45rem);font-weight:800;letter-spacing:-.02em;line-height:1.2}
+    .metric span{display:block;font-size:.78rem;color:var(--ink-2);margin-top:.25rem}
+
+    .arch{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;margin-bottom:clamp(20px, 3vw, 28px)}
+    .arch-col{padding:1.25rem 1.35rem;border:1px solid var(--border);border-radius:12px;background:color-mix(in oklab,var(--subtle) 55%,transparent)}
+    .arch-col h3{font-family:var(--mono);font-size:.7rem;font-weight:700;letter-spacing:.09em;text-transform:uppercase;color:var(--ink);margin-bottom:.5rem}
+    .arch-col p{font-size:.88rem;color:var(--ink-2);margin:0;line-height:1.55}
+    .arch-col p b{color:var(--ink)}
+    .arch-col code,.inline-code{font-family:var(--mono);font-size:.8em;background:var(--surface);border:1px solid var(--border);border-radius:4px;padding:.08em .35em}
+
+    .tech-bottom{display:grid;grid-template-columns:minmax(0, 1.1fr) minmax(0, .9fr);gap:18px;align-items:stretch}
+    .callout{
+      display:flex;gap:.85rem;align-items:flex-start;padding:1.1rem 1.2rem;
+      border-radius:12px;border:1px solid color-mix(in oklab,var(--brass) 45%,var(--border));
+      background:color-mix(in oklab,var(--brass) 10%,var(--surface));
+    }
+    .callout svg{width:20px;height:20px;flex:none;color:var(--brass);margin-top:2px}
+    .callout b{display:block;font-size:.88rem;margin-bottom:.2rem}
+    .callout p{font-size:.81rem;color:var(--ink-2);margin:0;line-height:1.48}
+
+    .cta-band{
+      padding:1.15rem 1.35rem;border-radius:12px;
+      background:var(--ink);color:var(--surface);
+      display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap;
+    }
+    .cta-band b{display:block;font-size:1.05rem;letter-spacing:-.015em;margin-bottom:.15rem}
+    .cta-band span{font-family:var(--mono);font-size:.72rem;color:#c9c1b2}
+    .cta-band .btn{min-height:44px;padding:0 1.15rem;font-size:.88rem}
+
+    /* Footer */
+    .site-footer{border-top:1px solid var(--border);padding:1.75rem 0 2.2rem;background:color-mix(in oklab,var(--surface) 50%,transparent)}
+    .site-footer .wrap{display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap}
+    .site-footer p{font-size:.8rem;color:var(--muted);margin:0}
+    .foot-links{display:flex;gap:1.25rem;align-items:center}
+    .foot-links a{font-size:.82rem;font-weight:700;color:var(--ink-2);text-decoration:none}
+    .foot-links a:hover{color:var(--ink);text-decoration:underline}
+
+    /* Responsive Breakpoints */
+    @media (max-width:940px){
+      .hero{min-height:auto;padding:42px 0 54px}
+      .hero-grid,.tour-panel.active,.tech-bottom{grid-template-columns:minmax(0,1fr)}
+      .hero-art{max-width:680px;width:100%;margin-inline:auto}
+    }
+    @media (max-width:780px){
+      .pillar-strip,.cap-grid,.arch{grid-template-columns:minmax(0,1fr)}
+      .metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
+    }
+    @media (max-width:520px){
+      .phone-frame{width:96px;right:8px}
+      .actions .btn,.cta-band .btn{width:100%}
+    }
+
+    /* Lightbox */
+    dialog#lightbox{border:1px solid var(--border-strong);border-radius:14px;background:var(--surface);color:var(--ink);padding:.85rem;max-width:min(1180px,92vw);max-height:92vh;box-shadow:var(--shadow-lg)}
+    dialog#lightbox::backdrop{background:rgba(12,10,8,.76);backdrop-filter:blur(4px)}
+    dialog#lightbox img{max-height:76vh;width:auto;max-width:100%;margin:0 auto;border-radius:9px;border:1px solid var(--border)}
+    dialog#lightbox p{font-size:.85rem;color:var(--ink-2);margin:.75rem .35rem .15rem;max-width:80ch}
+    .lb-close{float:right;margin:0 0 .45rem .6rem;width:34px;height:34px;border-radius:8px;border:1px solid var(--border);background:var(--subtle);color:var(--ink);font-size:1.2rem;line-height:1;cursor:pointer}
+    .lb-close:hover{background:var(--hover)}
+    @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms !important;animation-iteration-count:1 !important;transition-duration:.01ms !important;scroll-behavior:auto !important}}
+  </style>
+</head>
+<body>
+<a class="skip" href="#conteudo">Saltar para o conteúdo</a>
+<div class="page">
+  <header class="site-header">
+    <div class="wrap">
+      <a class="brand" href="#topo" aria-label="Mesa Cheia - início">
+        <svg viewBox="0 0 512 512" aria-hidden="true"><rect x="16" y="16" width="480" height="480" rx="120" fill="#6A2435" stroke="#4A1723" stroke-width="16"/><g transform="rotate(22.5 256 256)"><circle cx="256" cy="256" r="130" fill="none" stroke="#FDEFD2" stroke-width="26" stroke-dasharray="144.2 60" stroke-dashoffset="72.1"/><g fill="#F4A949"><circle cx="153.5" cy="153.5" r="15"/><circle cx="358.5" cy="153.5" r="15"/><circle cx="153.5" cy="358.5" r="15"/><circle cx="358.5" cy="358.5" r="15"/><path d="M256 192L276 236L320 256L276 276L256 320L236 276L192 256L236 236Z"/></g></g></svg>
+        <span>Mesa Cheia<small>Windows · Rede Local</small></span>
+      </a>
+      <nav class="nav" aria-label="Navegação principal">
+        <a href="#comparacao">Comparação</a>
+        <a href="#capacidades">Capacidades</a>
+        <a href="#aplicacao">Ecrãs</a>
+        <a href="#tecnica">Arquitetura</a>
+        <a class="btn btn-primary" href="https://github.com/cmdaeo/mesa-cheia/releases/download/v1.0.0/Mesa%20Cheia_1.0.0_x64-setup.exe" download="Mesa Cheia_1.0.0_x64-setup.exe">Descarregar</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="conteudo">
+    <div id="topo"></div>
+
+    <!-- 1. HERO -->
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="wrap">
+        <div class="hero-grid">
+          <div>
+            <span class="hero-tag">Windows 10/11 · Offline-first</span>
+            <h1 id="hero-title">Gere torneios no PC <span>sem Excel nem internet.</span></h1>
+            <p class="lede">Sorteia mesas e parceiros, entrega um PIN de 6 dígitos a cada árbitro para registar pontos no telemóvel e projeta a classificação numa TV. Tudo no teu computador, sem contas nem limites.</p>
+            <div class="actions">
+              <a class="btn btn-primary" href="https://github.com/cmdaeo/mesa-cheia/releases/download/v1.0.0/Mesa%20Cheia_1.0.0_x64-setup.exe" download="Mesa Cheia_1.0.0_x64-setup.exe">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
+                Descarregar v1.0.0 (3,3 MiB)
+              </a>
+              <a class="btn" href="https://github.com/cmdaeo/mesa-cheia" target="_blank" rel="noopener">
+                Código no GitHub
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7"/><path d="M8 7h9v9"/></svg>
+              </a>
+            </div>
+            <div class="trust-badges" aria-label="Garantias do Mesa Cheia">
+              <span class="trust-badge"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>Grátis para sempre</span>
+              <span class="trust-badge"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>100% offline</span>
+              <span class="trust-badge"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>Zero contas</span>
+              <span class="trust-badge"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>Sem limites</span>
+              <span class="trust-badge"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>Código aberto</span>
+            </div>
+            <p class="fineprint">Mesa Cheia_1.0.0_x64-setup.exe · Sem telemetria · SQLite local</p>
+          </div>
+
+          <div class="hero-art">
+            <div class="shot-frame">
+              <img src="screenshots/gestao.png" width="2880" height="1800" fetchpriority="high" alt="Ecrã de gestão do Mesa Cheia com rondas, mesas em jogo e classificação">
+            </div>
+            <div class="phone-frame">
+              <img src="screenshots/arbitro-mobile.png" width="780" height="1688" loading="lazy" alt="Portal do árbitro no telemóvel com marcador da mesa">
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. COMPARAÇÃO DIRETA -->
+    <section id="comparacao" aria-labelledby="cmp-title">
+      <div class="wrap">
+        <div class="section-head">
+          <h2 id="cmp-title">Porquê trocar o Excel e os sites online</h2>
+          <p>Folhas de cálculo obrigam a sortear à mão; plataformas web param quando o Wi-Fi falha ou exigem registo aos jogadores.</p>
+        </div>
+
+        <div class="cmp-wrap">
+          <table class="cmp-table" aria-label="Comparação entre Excel, sites de torneios e Mesa Cheia">
+            <thead>
+              <tr>
+                <th scope="col">Critério</th>
+                <th scope="col">Excel / Papel</th>
+                <th scope="col">Challonge / Toornament</th>
+                <th scope="col" class="hl">Mesa Cheia</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td scope="row">Internet na sala</td>
+                <td>Offline (manual)</td>
+                <td>Ligação obrigatória</td>
+                <td class="hl"><span class="cell-ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>100% offline + servidor LAN</span></td>
+              </tr>
+              <tr>
+                <td scope="row">Participantes</td>
+                <td>Sem limite (lento)</td>
+                <td>Teto de 32 a 256 no plano grátis</td>
+                <td class="hl"><span class="cell-ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>Ilimitados (equipas ou individuais)</span></td>
+              </tr>
+              <tr>
+                <td scope="row">Contas e logins</td>
+                <td>Nenhum</td>
+                <td>Exige conta para gerir e arbitrar</td>
+                <td class="hl"><span class="cell-ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>Zero contas para organizador ou árbitros</span></td>
+              </tr>
+              <tr>
+                <td scope="row">Árbitros nas mesas</td>
+                <td>Papel ou fila na mesa</td>
+                <td>Browser com conta</td>
+                <td class="hl"><span class="cell-ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>PIN de 6 dígitos no telemóvel</span></td>
+              </tr>
+              <tr>
+                <td scope="row">Ecrã para a sala</td>
+                <td>Folha ampliada</td>
+                <td>Depende da internet</td>
+                <td class="hl"><span class="cell-ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>Modo TV dedicado em tempo real</span></td>
+              </tr>
+              <tr>
+                <td scope="row">Regras de jogo</td>
+                <td>Fórmulas manuais</td>
+                <td>Pontos/sets genéricos</td>
+                <td class="hl"><span class="cell-ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>Sueca (120), sets, Soft Draw, fases</span></td>
+              </tr>
+              <tr>
+                <td scope="row">Dados e licença</td>
+                <td>Ficheiro solto · pago</td>
+                <td>Nuvem externa · anúncios/subscrição</td>
+                <td class="hl"><span class="cell-ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>SQLite no teu PC · Grátis e open-source</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="pillar-strip">
+          <article class="pillar" style="--accent:var(--felt)">
+            <span class="pillar-kicker">0,00 € · Código Aberto</span>
+            <h3>Sem planos Pro nem bloqueios</h3>
+            <p>Todas as funcionalidades desbloqueadas desde o primeiro arranque. Código fonte auditável no GitHub.</p>
+          </article>
+          <article class="pillar" style="--accent:var(--wine)">
+            <span class="pillar-kicker">0 Bytes na Nuvem</span>
+            <h3>Soberania total dos dados</h3>
+            <p>A base de dados SQLite vive no teu disco com backups automáticos a cada 5 minutos e exportação CSV/JSON.</p>
+          </article>
+          <article class="pillar" style="--accent:var(--brass)">
+            <span class="pillar-kicker">LAN Sem Internet</span>
+            <h3>Funciona em qualquer cave ou salão</h3>
+            <p>Basta um router local ou hotspot para sincronizar telemóveis e TVs sem depender de dados móveis.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. CAPACIDADES (Balanced 6-card layout — clean & breathable) -->
+    <section id="capacidades" aria-labelledby="feat-title">
+      <div class="wrap">
+        <div class="section-head">
+          <h2 id="feat-title">Tudo o que o Mesa Cheia faz</h2>
+          <p>Do sorteio inicial à aprovação do último resultado: pensado para torneios reais de café, clube e associação.</p>
+        </div>
+
+        <div class="cap-grid">
+          <article class="cap-card hl" style="--accent:var(--felt)">
+            <div>
+              <div class="cap-top">
+                <span class="cap-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="8.5" y="14" width="7" height="7" rx="1.5"/><path d="M6.5 10v4"/><path d="M17.5 10v4"/><path d="M12 10v4"/></svg>
+                </span>
+                <h3>Cinco formatos de jogo + fases encadeadas</h3>
+              </div>
+              <p>Adapta-se às regras que o teu grupo já joga — sem obrigar ninguém a mudar de formato ou estrutura.</p>
+            </div>
+            <div class="cap-tags">
+              <span class="cap-tag">Equipas fixas</span>
+              <span class="cap-tag">Sorteio único</span>
+              <span class="cap-tag">Rotação por ronda</span>
+              <span class="cap-tag">Eliminatória</span>
+              <span class="cap-tag">Liga</span>
+              <span class="cap-tag">Grupos → Eliminatórias</span>
+            </div>
+          </article>
+
+          <article class="cap-card hl" style="--accent:var(--felt)">
+            <div>
+              <div class="cap-top">
+                <span class="cap-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M10.5 18.5h3"/></svg>
+                </span>
+                <h3>Árbitros no telemóvel sem instalar nada</h3>
+              </div>
+              <ul class="cap-list">
+                <li>PIN temporário de <b>6 dígitos</b> por mesa diretamente no browser.</li>
+                <li>Valida regras na hora (ex.: <b>soma 120 na sueca</b>) antes de submeter.</li>
+                <li>O organizador recebe e aprova o resultado no PC com <b>um clique</b>.</li>
+              </ul>
+            </div>
+          </article>
+
+          <article class="cap-card" style="--accent:var(--wine)">
+            <div>
+              <div class="cap-top">
+                <span class="cap-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3"/><circle cx="17" cy="8" r="3"/><path d="M3 20c0-3 2.5-5 6-5s6 2 6 5"/><path d="M15 20c0-2 1.5-4 4-4s4 1.5 4 3"/></svg>
+                </span>
+                <h3>Emparelhamento inteligente</h3>
+              </div>
+              <ul class="cap-list">
+                <li>Sorteio por <b>nível</b> ou <b>aleatório</b>, sem repetir parceiros nem adversários.</li>
+                <li><b>Cooldown</b> de revanches configurável, potes e cabeças de série.</li>
+                <li>Preferências «jogar com / não jogar com» e ordem de sorteio.</li>
+              </ul>
+            </div>
+          </article>
+
+          <article class="cap-card" style="--accent:var(--brass)">
+            <div>
+              <div class="cap-top">
+                <span class="cap-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h16"/><circle cx="9" cy="6" r="2" fill="currentColor" stroke="none"/><circle cx="15" cy="12" r="2" fill="currentColor" stroke="none"/><circle cx="11" cy="18" r="2" fill="currentColor" stroke="none"/></svg>
+                </span>
+                <h3>Regras de pontuação flexíveis</h3>
+              </div>
+              <ul class="cap-list">
+                <li><b>Marcador livre</b>, <b>primeiro a X</b> ou <b>total fixo</b> (120 na sueca).</li>
+                <li>Contagem por <b>equipa</b> ou individual, sets, empates e <b>Soft Draw</b>.</li>
+                <li>Gestão de faltas de comparência, desistências e penalizações.</li>
+              </ul>
+            </div>
+          </article>
+
+          <article class="cap-card" style="--accent:var(--azure)">
+            <div>
+              <div class="cap-top">
+                <span class="cap-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4" width="19" height="13" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/></svg>
+                </span>
+                <h3>Ecrã grande para a sala (TV / Projetor)</h3>
+              </div>
+              <ul class="cap-list">
+                <li>Mesas em jogo, <b>próximas mesas</b>, classificação geral e relógio.</li>
+                <li><b>Tema claro/escuro</b>, colunas, escala e rotação automática de páginas.</li>
+                <li>Atualização instantânea em <b>tempo real</b> via WebSocket.</li>
+              </ul>
+            </div>
+          </article>
+
+          <article class="cap-card" style="--accent:var(--felt)">
+            <div>
+              <div class="cap-top">
+                <span class="cap-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 7h6"/><path d="M9 11h.01"/><path d="M12 11h.01"/><path d="M15 11h.01"/><path d="M9 15h.01"/><path d="M12 15h.01"/><path d="M15 15h.01"/></svg>
+                </span>
+                <h3>Simulador, assistente e backups locais</h3>
+              </div>
+              <ul class="cap-list">
+                <li><b>Simulador</b> de rondas, jogos, mesas por ronda, isenções e duração.</li>
+                <li><b>Assistente em 4 passos</b> ou vista avançada completa a qualquer momento.</li>
+                <li>SQLite em <span class="inline-code">%APPDATA%</span>, backups a cada 5 min, CSV/JSON e auditoria.</li>
+              </ul>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. COMO FUNCIONA NA PRÁTICA -->
+    <section id="aplicacao" aria-labelledby="app-title">
+      <div class="wrap">
+        <div class="section-head">
+          <h2 id="app-title">Como funciona na prática</h2>
+          <p>Explora cada ecrã da versão 1.0.0. Clica em qualquer imagem para ampliar em resolução total.</p>
+        </div>
+
+        <div class="tour-shell">
+          <div class="tour-tabs" role="tablist" aria-label="Ecrãs da aplicação">
+            <button class="tour-tab" role="tab" aria-selected="true" aria-controls="panel-gestao" id="tab-gestao" data-tab="gestao">1. Mesa de controlo</button>
+            <button class="tour-tab" role="tab" aria-selected="false" aria-controls="panel-tv" id="tab-tv" data-tab="tv">2. Ecrã de sala (TV)</button>
+            <button class="tour-tab" role="tab" aria-selected="false" aria-controls="panel-arbitro" id="tab-arbitro" data-tab="arbitro">3. Árbitro no telemóvel</button>
+            <button class="tour-tab" role="tab" aria-selected="false" aria-controls="panel-simulador" id="tab-simulador" data-tab="simulador">4. Simulador de formato</button>
+            <button class="tour-tab" role="tab" aria-selected="false" aria-controls="panel-assistente" id="tab-assistente" data-tab="assistente">5. Assistente (4 passos)</button>
+          </div>
+
+          <div class="tour-panel active" role="tabpanel" id="panel-gestao" aria-labelledby="tab-gestao">
+            <a class="stage-media" href="screenshots/gestao.png" data-lightbox data-caption="Gestão do torneio: controlo de rondas, mesas em jogo, aprovação de resultados e percurso atualizado.">
+              <img src="screenshots/gestao.png" width="2880" height="1800" loading="lazy" alt="Gestão do torneio com rondas e mesas em jogo">
+              <span class="zoom-badge">Ampliar 2880×1800</span>
+            </a>
+            <div class="stage-info">
+              <h3>Tudo numa só vista para a organização</h3>
+              <p>Acompanha todas as mesas em jogo, valida resultados enviados pelos árbitros e avança rondas sem sair do ecrã principal.</p>
+              <ul class="stage-list">
+                <li>Classificação e critérios de desempate recalculados a cada resultado.</li>
+                <li>Atribuição automática ou manual de mesas, desistências e substituições.</li>
+                <li>Exportação imediata em CSV e JSON com histórico de auditoria.</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="tour-panel" role="tabpanel" id="panel-tv" aria-labelledby="tab-tv">
+            <a class="stage-media" href="screenshots/ecra-gigante.png" data-lightbox data-caption="Ecrã grande para projetor ou TV: mesas em jogo, próximas mesas, relógio e tabela geral.">
+              <img src="screenshots/ecra-gigante.png" width="1920" height="1080" loading="lazy" alt="Vista de ecrã gigante para TV com mesas em jogo e classificação">
+              <span class="zoom-badge">Ampliar 1920×1080</span>
+            </a>
+            <div class="stage-info">
+              <h3>Projeção clara para toda a sala</h3>
+              <p>Abre num segundo monitor ou numa Smart TV ligada ao Wi-Fi local para acabar com perguntas sobre quem joga onde.</p>
+              <ul class="stage-list">
+                <li>Mostra mesas ativas, próximas mesas, relógio e classificação geral.</li>
+                <li>Controlos de escala de texto, colunas, rotação de páginas e tema claro/escuro.</li>
+                <li>Atualiza automaticamente em tempo real via WebSocket.</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="tour-panel" role="tabpanel" id="panel-arbitro" aria-labelledby="tab-arbitro">
+            <a class="stage-media portrait" href="screenshots/arbitro-mobile.png" data-lightbox data-caption="Portal do árbitro no telemóvel: acesso por PIN de 6 dígitos na rede local e envio do marcador.">
+              <img src="screenshots/arbitro-mobile.png" width="780" height="1688" loading="lazy" alt="Portal do árbitro no telemóvel com PIN de 6 dígitos">
+              <span class="zoom-badge">Ampliar</span>
+            </a>
+            <div class="stage-info">
+              <h3>Sem papéis a circular entre mesas</h3>
+              <p>Cada mesa tem um PIN de 6 dígitos. O árbitro abre o endereço local no telemóvel, entra com o PIN e submete o resultado final.</p>
+              <ul class="stage-list">
+                <li>Não obriga ninguém a instalar aplicações nem criar contas.</li>
+                <li>Valida regras de pontuação no momento (ex.: soma 120 na sueca).</li>
+                <li>O organizador recebe e aprova o resultado no PC com um clique.</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="tour-panel" role="tabpanel" id="panel-simulador" aria-labelledby="tab-simulador">
+            <a class="stage-media" href="screenshots/formato-simulador.png" data-lightbox data-caption="Simulador de formato: previsão de rondas, total de jogos, isenções e duração estimada.">
+              <img src="screenshots/formato-simulador.png" width="2880" height="1800" loading="lazy" alt="Simulador de formato com cálculo de rondas e mesas">
+              <span class="zoom-badge">Ampliar 2880×1800</span>
+            </a>
+            <div class="stage-info">
+              <h3>Planeia o horário antes de começar</h3>
+              <p>Evita torneios que se prolongam madrugada dentro. Testa formatos e número de mesas antes de confirmar o regulamento.</p>
+              <ul class="stage-list">
+                <li>Calcula rondas, jogos totais, mesas ocupadas por ronda e folgas (byes).</li>
+                <li>Estima a duração total com base no tempo médio por partida.</li>
+                <li>Permite comparar formatos com equipas fixas ou rotação individual.</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="tour-panel" role="tabpanel" id="panel-assistente" aria-labelledby="tab-assistente">
+            <a class="stage-media" id="wiz-link" href="screenshots/assistente-1-formato.png" data-lightbox data-caption="Passo 1: escolha entre equipas fixas ou individuais, fases e regras de sorteio.">
+              <img id="wiz-img" src="screenshots/assistente-1-formato.png" width="2880" height="1800" loading="lazy" alt="Assistente de criação de torneio, passo 1">
+              <span class="zoom-badge">Ampliar 2880×1800</span>
+            </a>
+            <div class="stage-info">
+              <div class="wiz-steps" role="group" aria-label="Passos do assistente">
+                <button class="wiz-btn" type="button" aria-pressed="true" data-wiz="0">1. Formato</button>
+                <button class="wiz-btn" type="button" aria-pressed="false" data-wiz="1">2. Pontuação</button>
+                <button class="wiz-btn" type="button" aria-pressed="false" data-wiz="2">3. Vitória</button>
+                <button class="wiz-btn" type="button" aria-pressed="false" data-wiz="3">4. Confirmar</button>
+              </div>
+              <h3 id="wiz-title">1. Formato e equipas</h3>
+              <p id="wiz-desc">Define se jogam equipas já formadas ou jogadores individuais com sorteio, estrutura de fase única ou várias fases e regras de emparelhamento.</p>
+              <ul class="stage-list">
+                <li>Modelos prontos para jogos de cartas, dominó, matraquilhos ou setas.</li>
+                <li>Resumo editável antes de abrir as inscrições.</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. ENGENHARIA & DOWNLOAD FINAL -->
+    <section id="tecnica" aria-labelledby="tech-title">
+      <div class="wrap">
+        <div class="tech-card">
+          <div class="tech-head">
+            <h2 id="tech-title">Leve, rápido e sem dependências externas</h2>
+            <p>Engenharia nativa em Rust (Tauri 2), React 19 e SQLite local. Sem Electron, sem Chromium duplicado e sem telemetria.</p>
+          </div>
+
+          <div class="metrics" aria-label="Métricas reais da versão 1.0.0">
+            <div class="metric"><small>Instalador NSIS</small><b>3,3 MiB</b><span>3 443 632 B · Windows x64</span></div>
+            <div class="metric"><small>Arranque</small><b>0,9 s</b><span>0,05 s nos seguintes</span></div>
+            <div class="metric"><small>Memória</small><b>~131 MiB</b><span>Rust + WebView2 em repouso</span></div>
+            <div class="metric"><small>Núcleo nativo</small><b>69 cmds</b><span>IPC tipado em Rust</span></div>
+            <div class="metric"><small>Servidor LAN</small><b>78 rotas</b><span>Axum 0.7 + 3 canais WS</span></div>
+            <div class="metric"><small>Base de dados</small><b>148 KiB</b><span>SQLite WAL · backup 5 min</span></div>
+          </div>
+
+          <div class="arch">
+            <div class="arch-col">
+              <h3>Desktop nativo (Rust + Tauri 2 + React 19)</h3>
+              <p>Motor determinístico de sorteio, restrições e desempates escrito de raiz em <b>Rust</b> com 69 comandos Tauri, interface reativa em <b>React 19 + Vite + Tailwind v4</b> e persistência transacional via <code>rusqlite</code> com backups automáticos e <code>VACUUM INTO</code>.</p>
+            </div>
+            <div class="arch-col">
+              <h3>Servidor LAN embutido (Axum 0.7 + WebSocket)</h3>
+              <p>O próprio binário expõe <b>78 endpoints REST</b> e <b>3 canais WebSocket</b> em <code>0.0.0.0:8080</code> com reconexão exponencial (1–15 s) para telemóveis e TVs, protegido com hashing <b>Argon2</b>, sessões em memória e limite de 5 tentativas por IP.</p>
+            </div>
+          </div>
+
+          <div class="tech-bottom">
+            <div class="callout">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 2.8 19h18.4L12 3Z"/><path d="M12 9v4.5"/><circle cx="12" cy="16.6" r=".9" fill="currentColor" stroke="none"/></svg>
+              <div>
+                <b>Aviso do Windows SmartScreen</b>
+                <p>Sem certificado comercial pago, o Windows pode mostrar um aviso na primeira execução. Clica em «Mais informações» → «Executar mesmo assim».</p>
+              </div>
+            </div>
+
+            <div class="cta-band">
+              <div>
+                <b>Pronto para o próximo torneio</b>
+                <span>Mesa Cheia_1.0.0_x64-setup.exe</span>
+              </div>
+              <a class="btn btn-primary" href="https://github.com/cmdaeo/mesa-cheia/releases/download/v1.0.0/Mesa%20Cheia_1.0.0_x64-setup.exe" download="Mesa Cheia_1.0.0_x64-setup.exe">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
+                Descarregar
+              </a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap">
+      <p>Mesa Cheia v1.0.0 · Software livre para gestão local de torneios.</p>
+      <div class="foot-links">
+        <a href="https://github.com/cmdaeo/mesa-cheia" target="_blank" rel="noopener">Repositório GitHub</a>
+        <a href="https://github.com/cmdaeo/mesa-cheia/releases/tag/v1.0.0" target="_blank" rel="noopener">Notas da versão</a>
+      </div>
+    </div>
+  </footer>
+</div>
+
+<dialog id="lightbox" aria-labelledby="lb-cap">
+  <form method="dialog"><button class="lb-close" aria-label="Fechar pré-visualização">×</button></form>
+  <img id="lb-img" alt="">
+  <p id="lb-cap"></p>
+</dialog>
+
+<script>
+  (() => {
+    const tabs = document.querySelectorAll(".tour-tab");
+    const panels = document.querySelectorAll(".tour-panel");
+    tabs.forEach((tab) => {
+      tab.addEventListener("click", () => {
+        const target = tab.dataset.tab;
+        tabs.forEach((t) => t.setAttribute("aria-selected", String(t === tab)));
+        panels.forEach((p) => p.classList.toggle("active", p.id === "panel-" + target));
+      });
+    });
+
+    const wizData = [
+      { src: "screenshots/assistente-1-formato.png", title: "1. Formato e equipas",
+        desc: "Define se jogam equipas já formadas ou jogadores individuais com sorteio, estrutura de fase única ou várias fases e regras de emparelhamento." },
+      { src: "screenshots/assistente-2-pontuacao.png", title: "2. Regras de pontuação",
+        desc: "Escolhe modelos prontos ou personaliza alvo de pontos, vantagem mínima, teto máximo, sets e tratamento de empates." },
+      { src: "screenshots/assistente-3-vitoria.png", title: "3. Condição de vitória",
+        desc: "Configura meta de vitórias, pontos acumulados ou rondas fixas, além da tabela de pontuação por vitória, empate ou derrota." },
+      { src: "screenshots/assistente-4-confirmar.png", title: "4. Revisão e criação",
+        desc: "Confirma todas as definições em cartões editáveis antes de passar diretamente para a inscrição dos participantes." }
+    ];
+    const wizBtns = document.querySelectorAll(".wiz-btn");
+    const wizImg = document.getElementById("wiz-img");
+    const wizLink = document.getElementById("wiz-link");
+    const wizTitle = document.getElementById("wiz-title");
+    const wizDesc = document.getElementById("wiz-desc");
+
+    wizBtns.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const item = wizData[Number(btn.dataset.wiz)];
+        if (!item) return;
+        wizBtns.forEach((b) => b.setAttribute("aria-pressed", String(b === btn)));
+        wizImg.src = item.src;
+        wizImg.alt = item.title;
+        wizLink.href = item.src;
+        wizLink.dataset.caption = item.title + " — " + item.desc;
+        wizTitle.textContent = item.title;
+        wizDesc.textContent = item.desc;
+      });
+    });
+
+    const dlg = document.getElementById("lightbox");
+    if (!dlg || typeof dlg.showModal !== "function") return;
+    const lbImg = document.getElementById("lb-img");
+    const lbCap = document.getElementById("lb-cap");
+    document.querySelectorAll("a[data-lightbox]").forEach((a) => {
+      a.addEventListener("click", (e) => {
+        e.preventDefault();
+        const thumb = a.querySelector("img");
+        lbImg.src = a.getAttribute("href");
+        lbImg.alt = thumb ? thumb.alt : "";
+        lbCap.textContent = a.dataset.caption || "";
+        dlg.showModal();
+      });
+    });
+    dlg.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); });
+    dlg.addEventListener("close", () => lbImg.removeAttribute("src"));
+  })();
+</script>
+</body>
+</html>
